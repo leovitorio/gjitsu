@@ -26,7 +26,7 @@ jobs:
       VITE_SUPABASE_URL: https://spuyovrogqcuslgudhcy.supabase.co
       VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNwdXlvdnJvZ3FjdXNsZ3VkaGN5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg2MTA0MzksImV4cCI6MjEwNDE4NjQzOX0.0jVWhVnRo0gLff2AgOazyxNkT3pcqjPDxTOlKW9LXOs
       # Endereço dos links de convite. Cadastrar em Settings > Variables > Actions.
-      VITE_APP_URL: ${{ vars.VITE_APP_URL }}
+      VITE_APP_URL: ${{ vars.VITE_APP_URL || 'https://gjitsu.com.br' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

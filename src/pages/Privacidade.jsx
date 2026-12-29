@@ -205,7 +205,7 @@ export default function Privacidade() {
                 <b>Supabase</b> — banco de dados, contas e arquivos. Servidores fora do Brasil.
               </li>
               <li>
-                <b>Netlify</b> — hospedagem do aplicativo. Servidores fora do Brasil.
+                <b>GitHub</b> — hospedagem do aplicativo. Servidores fora do Brasil.
               </li>
               <li>
                 <b>OpenStreetMap</b> — mapa das unidades. Recebe apenas o <i>endereço da academia</i>,

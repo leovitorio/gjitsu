@@ -21,7 +21,7 @@ const CORS = {
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
 }
 // quem envia, para o serviço de push ter a quem recorrer (exigência da RFC 8292)
-const CONTATO = 'https://leovitorio.github.io/gjitsu/'
+const CONTATO = 'https://gjitsu.com.br/'
 const VALIDADE = 24 * 60 * 60 // aparelho desligado: o serviço guarda por um dia
 const LOTE = 100
 const EM_PARALELO = 20
