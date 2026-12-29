@@ -25,11 +25,13 @@ const CONTATO = 'https://leovitorio.github.io/gjitsu/'
 const VALIDADE = 24 * 60 * 60 // aparelho desligado: o serviço guarda por um dia
 const LOTE = 100
 const EM_PARALELO = 20
+// aparelho recém-ativado que o serviço diz não conhecer: pode ser só demora
+const INSISTIR = [3_000, 8_000]
 
 type Config = { segredo: string; chave_publica: string | null; chave_privada: JsonWebKey | null }
 type Item = {
   id: string; titulo: string; corpo: string; url: string
-  inscricao_id: string; endpoint: string; p256dh: string; auth: string
+  inscricao_id: string; endpoint: string; p256dh: string; auth: string; nova?: boolean
 }
 
 const texto = new TextEncoder()
@@ -124,9 +126,10 @@ async function esvaziarFila(c: Config) {
   const crachas = new Map<string, Promise<string>>()
   const mortas = new Set<string>()
   const devolver = new Set<string>()
+  const erros = new Map<string, string>()
   let enviadas = 0
 
-  const enviar = async (n: Item) => {
+  const enviar = async (n: Item, vez = 0): Promise<void> => {
     try {
       const origem = new URL(n.endpoint).origin
       if (!crachas.has(origem)) crachas.set(origem, cracha(origem, c.chave_publica!, c.chave_privada!))
@@ -144,13 +147,20 @@ async function esvaziarFila(c: Config) {
         signal: AbortSignal.timeout(10_000),
       })
       const resposta = await r.text()
+      const sumiu = r.status === 404 || r.status === 410
+      if (!r.ok) erros.set(n.id, `${r.status} ${origem} ${resposta.slice(0, 200)}`)
+      if (sumiu && n.nova && vez < INSISTIR.length) {
+        await new Promise((ok) => setTimeout(ok, INSISTIR[vez]))
+        return await enviar(n, vez + 1)
+      }
       if (r.ok) enviadas++
       // o app foi desinstalado ou a permissão foi retirada
-      else if (r.status === 404 || r.status === 410) mortas.add(n.inscricao_id)
+      else if (sumiu) mortas.add(n.inscricao_id)
       else if (r.status === 429 || r.status >= 500) devolver.add(n.id)
       else console.error('push recusado', r.status, origem, resposta.slice(0, 200))
     } catch (e) {
       console.error('push falhou', String(e))
+      erros.set(n.id, String(e).slice(0, 200))
       devolver.add(n.id)
     }
   }
@@ -164,6 +174,7 @@ async function esvaziarFila(c: Config) {
       }
     }
   } finally {
+    for (const [id, erro] of erros) await banco(`notificacoes_fila?id=eq.${id}`, { method: 'PATCH', body: { erro } })
     if (mortas.size) await banco(`push_inscricoes?id=in.(${[...mortas].join(',')})`, { method: 'DELETE' })
     // só no fim: devolver no meio faria a mesma linha voltar neste mesmo laço
     if (devolver.size) await banco('rpc/devolver_notificacoes', { method: 'POST', body: { p_ids: [...devolver] } })

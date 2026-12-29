@@ -19,6 +19,11 @@ export function ehIOS() {
   return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 }
 
+/** Android pelo navegador, e não pelo app instalado. */
+export function noNavegadorAndroid() {
+  return /android/i.test(navigator.userAgent) && !jaEhApp()
+}
+
 let estado = { pedido: null, instalado: jaEhApp(), ajuda: false }
 const ouvintes = new Set()
 

@@ -12306,6 +12306,8 @@ create table if not exists public.notificacoes_fila (
 );
 create index if not exists notificacoes_fila_pendentes_idx
   on public.notificacoes_fila (created_at) where enviada_em is null;
+-- o que o serviço de push respondeu quando recusou, para dar para investigar
+alter table public.notificacoes_fila add column if not exists erro text;
 
 comment on table public.notificacoes_fila is 'Notificações a enviar e as enviadas nos últimos 60 dias (é o que evita repetir).';
 
@@ -12323,14 +12325,21 @@ grant  all on public.push_config, public.push_inscricoes, public.notificacoes_fi
 -- ---------------------------------------------------------------------------
 -- O endereço vem do navegador, e é para ele que a função vai mandar a
 -- mensagem: só passam os serviços de push conhecidos.
+--
+-- Devolve true quando o aparelho ainda não estava aqui. Para quem já tinha
+-- ativado, isso quer dizer que o envio o retirou por estar morto, e o app se
+-- inscreve de novo. O DROP é porque o tipo devolvido mudou.
+drop function if exists public.salvar_inscricao_push(text, text, text, text);
 create or replace function public.salvar_inscricao_push(
   p_endpoint text, p_p256dh text, p_auth text, p_aparelho text default null
 )
-returns void
+returns boolean
 language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_nova boolean;
 begin
   if auth.uid() is null then
     raise exception 'Entre na sua conta.';
@@ -12341,6 +12350,8 @@ begin
      or p_auth   !~ '^[A-Za-z0-9_-]{16,40}$' then
     raise exception 'Este navegador não é compatível com as notificações.';
   end if;
+
+  v_nova := not exists (select 1 from public.push_inscricoes where endpoint = p_endpoint and user_id = auth.uid());
 
   -- o aparelho é de quem entrou por último nele
   insert into public.push_inscricoes (user_id, endpoint, p256dh, auth, aparelho)
@@ -12353,6 +12364,7 @@ begin
   delete from public.push_inscricoes
    where id in (select id from public.push_inscricoes
                  where user_id = auth.uid() order by updated_at desc offset 10);
+  return v_nova;
 end;
 $$;
 
@@ -12708,9 +12720,11 @@ end $$;
 -- 14.5 O que a função de envio chama
 -- ---------------------------------------------------------------------------
 -- Entrega um lote e já o marca como enviado; `skip locked` impede que duas
--- execuções ao mesmo tempo mandem a mesma linha.
+-- execuções ao mesmo tempo mandem a mesma linha. `nova` = aparelho ativado há
+-- menos de uma hora: a função insiste antes de dá-lo por morto.
+drop function if exists public.pegar_notificacoes(integer);
 create or replace function public.pegar_notificacoes(p_limite integer default 100)
-returns table (id uuid, titulo text, corpo text, url text, inscricao_id uuid, endpoint text, p256dh text, auth text)
+returns table (id uuid, titulo text, corpo text, url text, inscricao_id uuid, endpoint text, p256dh text, auth text, nova boolean)
 language sql
 security definer
 set search_path = public
@@ -12725,7 +12739,7 @@ as $$
                      for update skip locked)
     returning n.id, n.user_id, n.titulo, n.corpo, n.url
   )
-  select l.id, l.titulo, l.corpo, l.url, i.id, i.endpoint, i.p256dh, i.auth
+  select l.id, l.titulo, l.corpo, l.url, i.id, i.endpoint, i.p256dh, i.auth, i.created_at > now() - interval '1 hour'
     from lote l join public.push_inscricoes i on i.user_id = l.user_id;
 $$;
 

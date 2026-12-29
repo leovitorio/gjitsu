@@ -1,18 +1,22 @@
 import { useState } from 'react'
-import { BellOff, BellRing, Send, Smartphone } from 'lucide-react'
+import { BellOff, BellRing, Download, Send, Smartphone } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useToast } from '../lib/toast'
-import { instalar } from '../lib/instalar'
+import { noNavegadorAndroid, useInstalar } from '../lib/instalar'
 import { supabase } from '../lib/supabase'
 import { ativarNotificacoes, desativarNotificacoes, useNotificacoes } from '../lib/notificacoes'
 import { Alert, Button, Card, CardHead } from './ui'
 
 /** Liga e desliga as notificações NESTE aparelho; some onde não há suporte. */
 export default function NotificacoesCard() {
-  const { profile } = useAuth()
+  const { profile, role } = useAuth()
   const { sucesso, erro } = useToast()
   const estado = useNotificacoes(profile?.id)
+  const { disponivel: podeInstalar, instalar } = useInstalar()
   const [ocupado, setOcupado] = useState('')
+  // pelo navegador, quem assina a notificação é o Chrome, com a logo dele; só o
+  // app instalado assina como GJITSU. O site não tem como mudar isso
+  const saiComoChrome = noNavegadorAndroid() && (estado === 'desligada' || estado === 'ligada')
 
   if (estado === 'indisponivel') return null
 
@@ -40,6 +44,17 @@ export default function NotificacoesCard() {
     <Card>
       <CardHead title="Notificações neste aparelho" subtitle="Avisos, mensalidade, graduação e pedidos, mesmo com o app fechado" />
       <div className="card-body">
+        {saiComoChrome && (
+          <div className="col" style={{ marginBottom: 14 }}>
+            <Alert tom="info" icon={Smartphone}>
+              Pelo navegador, a notificação sai com a logo dele. Para sair com a logo do GJITSU, instale o
+              app e abra pelo ícone. Se o botão de ativar aparecer de novo lá, toque nele.
+            </Alert>
+            {podeInstalar && (
+              <div className="row"><Button variant="primary" icon={Download} onClick={instalar}>Instalar o app</Button></div>
+            )}
+          </div>
+        )}
         {estado === 'instalar' && (
           <div className="col">
             <Alert tom="info" icon={Smartphone}>
@@ -60,7 +75,9 @@ export default function NotificacoesCard() {
         )}
         {estado === 'ligada' && (
           <div className="row" style={{ flexWrap: 'wrap' }}>
-            <Button icon={Send} loading={ocupado === 'testar'} onClick={testar}>Enviar um teste</Button>
+            {role === 'ADM' && (
+              <Button icon={Send} loading={ocupado === 'testar'} onClick={testar}>Enviar um teste</Button>
+            )}
             <Button icon={BellOff} loading={ocupado === 'desativar'} onClick={desativar}>Desativar</Button>
           </div>
         )}

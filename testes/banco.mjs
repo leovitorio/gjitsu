@@ -100,6 +100,7 @@ await como(P.aluno); conf('teste', (await q('select testar_notificacao() t'))[0]
 let l = await q('select * from pegar_notificacoes(10)'); conf('lote', [l.length, l[0].endpoint], [1, 'https://fcm.googleapis.com/fcm/send/aluno']); conf('lote vazio', (await q('select * from pegar_notificacoes(10)')).length, 0)
 for (const n of [1, 1, 0]) { await q('select devolver_notificacoes($1)', [[l[0].id]]); conf('retentativa', (await q('select * from pegar_notificacoes(10)')).length, n) }
 await pings(); await q(`update notificacoes_fila set enviada_em=null, tentativas=1, created_at=now()-interval '5 minutes'`); await q('select rotina_notificacoes()'); conf('rotina repete', await pings(), 1); await novos()
+await como(P.aluno2); const salva = async () => (await q(`select salvar_inscricao_push('https://fcm.googleapis.com/fcm/send/novo',$1,$2) n`, [k1, k2]))[0].n; conf('inscrição nova', [await salva(), await salva()], [true, false]); await q(`select remover_inscricao_push('https://fcm.googleapis.com/fcm/send/novo')`); await como()
 await insc('aluno2', 'https://fcm.googleapis.com/fcm/send/aluno'); conf('aparelho troca de dono', (await q(`select user_id from push_inscricoes where endpoint like '%/aluno'`)).map(x => nome(x.user_id)), ['aluno2'])
 const falha = async (nome_, s, p) => { let e = false; try { await q(s, p) } catch { e = true } conf(nome_, e, true) }
 await como(P.aluno)

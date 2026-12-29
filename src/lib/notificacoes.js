@@ -62,12 +62,26 @@ async function inscrever(userId) {
     await ins.unsubscribe()
     ins = null
   }
-  ins ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: emBytes(publica) })
-  const { keys } = ins.toJSON()
-  const { error } = await supabase.rpc('salvar_inscricao_push', {
-    p_endpoint: ins.endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth, p_aparelho: nomeDoAparelho(),
-  })
-  if (error) throw error
+  const criar = () => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: emBytes(publica) })
+  const salvar = async () => {
+    const { keys } = ins.toJSON()
+    const { data, error } = await supabase.rpc('salvar_inscricao_push', {
+      p_endpoint: ins.endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth, p_aparelho: nomeDoAparelho(),
+    })
+    if (error) throw error
+    return data
+  }
+  const existia = Boolean(ins)
+  ins ??= await criar()
+  // o servidor não conhecia uma inscrição que já existia aqui: o serviço de push
+  // a deu por morta (ou a pessoa saiu da conta). Uma nova resolve os dois casos
+  if (await salvar() === true && existia) {
+    const morta = ins.endpoint
+    await ins.unsubscribe()
+    ins = await criar()
+    await salvar()
+    if (ins.endpoint !== morta) await supabase.rpc('remover_inscricao_push', { p_endpoint: morta })
+  }
   guardar(userId)
 }
 
