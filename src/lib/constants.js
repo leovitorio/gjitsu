@@ -169,12 +169,13 @@ export const FAIXA_MAP = Object.fromEntries(FAIXAS.map((f) => [f.valor, f]))
 export const maxGraus = (faixa) => FAIXA_MAP[faixa]?.graus ?? 4
 
 /*
- * Os trilhos da matriz de graduação — o mesmo caminho de
+ * As trilhas da matriz de graduação — o mesmo caminho de
  * public.proxima_graduacao. A branca é de todos; dela, quem tem menos de 16
  * anos segue o infantil, que desemboca na azul.
  */
-export const TRILHO_ADULTO = ['BRANCA', 'AZUL', 'ROXA', 'MARROM', 'PRETA']
-export const TRILHO_INFANTIL = [
+export const TRILHA_INICIANTE = ['BRANCA']
+export const TRILHA_ADULTO = ['AZUL', 'ROXA', 'MARROM', 'PRETA']
+export const TRILHA_INFANTIL = [
   'CINZA_BRANCA', 'CINZA', 'CINZA_PRETA',
   'AMARELA_BRANCA', 'AMARELA', 'AMARELA_PRETA',
   'LARANJA_BRANCA', 'LARANJA', 'LARANJA_PRETA',
@@ -197,7 +198,7 @@ export function sugestaoMatriz() {
   faixa('ROXA', 60, 60)
   faixa('MARROM', 60, 50)
   v['PRETA|0'] = '60'
-  TRILHO_INFANTIL.forEach((f) => faixa(f, 20, 15))
+  TRILHA_INFANTIL.forEach((f) => faixa(f, 20, 15))
   ;[36, 36, 36, 60, 60, 60].forEach((meses, i) => { v[`PRETA|${i + 1}`] = String(meses) })
   return v
 }

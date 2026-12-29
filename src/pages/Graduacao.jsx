@@ -7,7 +7,7 @@ import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import EscolhaAcademia from '../components/EscolhaAcademia'
 import { ProgressoGraduacao } from '../components/ProgressoGraduacao'
-import { FAIXA_MAP, TRILHO_ADULTO, TRILHO_INFANTIL, sugestaoMatriz } from '../lib/constants'
+import { FAIXA_MAP, TRILHA_ADULTO, TRILHA_INFANTIL, TRILHA_INICIANTE, sugestaoMatriz } from '../lib/constants'
 import { numero } from '../lib/format'
 import {
   Alert,
@@ -275,7 +275,7 @@ function AbaMatriz({ academiaId, podeEditar }) {
 
   const tabela = (faixas, { entrada = true } = {}) => (
     <div className="grad-tabela-wrap">
-      <table className="grad-tabela">
+      <table className="grad-tabela grad-trilha">
         <thead>
           <tr>
             <th>Faixa</th>
@@ -322,8 +322,8 @@ function AbaMatriz({ academiaId, podeEditar }) {
       {/* os botões ficam no primeiro cartão, mas valem para a matriz inteira */}
       <Card>
         <CardHead
-          title="Trilho infantil"
-          subtitle="Menores de 16 anos, depois da branca. A verde/preta leva à azul, no trilho adulto abaixo"
+          title="Trilha iniciante"
+          subtitle="Onde todos começam. Check-ins desde a graduação anterior para chegar a cada passo"
         >
           {podeEditar && (
             <>
@@ -334,15 +334,23 @@ function AbaMatriz({ academiaId, podeEditar }) {
             </>
           )}
         </CardHead>
-        <div className="card-body">{tabela(TRILHO_INFANTIL)}</div>
+        <div className="card-body">{tabela(TRILHA_INICIANTE)}</div>
       </Card>
 
       <Card>
         <CardHead
-          title="Trilho adulto"
-          subtitle="Check-ins desde a graduação anterior para chegar a cada passo"
+          title="Trilha infantil"
+          subtitle="Depois da branca, para menores de 16 anos. A verde/preta leva à azul, na trilha adulto"
         />
-        <div className="card-body">{tabela(TRILHO_ADULTO)}</div>
+        <div className="card-body">{tabela(TRILHA_INFANTIL)}</div>
+      </Card>
+
+      <Card>
+        <CardHead
+          title="Trilha adulto"
+          subtitle="Depois da branca, a partir de 16 anos"
+        />
+        <div className="card-body">{tabela(TRILHA_ADULTO)}</div>
       </Card>
 
       <Card>

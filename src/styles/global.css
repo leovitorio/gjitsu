@@ -2106,6 +2106,9 @@ body:has(.mapa-acoes) .instalar { bottom: calc(72px + env(safe-area-inset-bottom
 }
 .grad-tabela-wrap { overflow-x: auto; }
 .grad-tabela { width: 100%; border-collapse: collapse; min-width: 600px; }
+/* uma tabela por trilha: larguras fixas, para as colunas baterem entre elas */
+.grad-trilha { table-layout: fixed; min-width: 660px; }
+.grad-trilha th:first-child { width: 28%; }
 .grad-tabela th,
 .grad-tabela td { padding: 8px 6px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .grad-tabela th { color: var(--text-3); font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
