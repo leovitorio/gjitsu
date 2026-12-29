@@ -756,7 +756,7 @@ function DetalheAluno({ aluno, onClose, onSalvo }) {
         <div className="hero" style={{ padding: 16 }}>
           <Avatar nome={aluno.nome} url={aluno.avatar_url} size="lg" />
           <div style={{ flex: 1, minWidth: 180 }}>
-            <Belt faixa={aluno.faixa} graus={aluno.graus} />
+            <Belt faixa={aluno.faixa} graus={aluno.graus} tamanho="m" />
             <div className="small dim" style={{ marginTop: 4 }}>
               {numero(aluno.presencas_30d)} presença(s) em 30 dias · {numero(aluno.total_presencas)} no total ·
               último check-in {aluno.ultimo_checkin ? dataHora(aluno.ultimo_checkin) : '—'}

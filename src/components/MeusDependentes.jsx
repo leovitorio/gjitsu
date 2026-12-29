@@ -594,7 +594,7 @@ function FichaDependente({ dependente, onClose }) {
         <div className="hero" style={{ padding: 16 }}>
           <Avatar nome={dependente.nome} url={dependente.avatar_url} size="xl" />
           <div style={{ flex: 1, minWidth: 160 }}>
-            <Belt faixa={dependente.faixa} graus={dependente.graus} />
+            <Belt faixa={dependente.faixa} graus={dependente.graus} tamanho="m" />
             <div className="small dim" style={{ marginTop: 4 }}>
               {presente} presença(s) nos últimos registros
             </div>

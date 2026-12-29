@@ -332,7 +332,7 @@ export default function Presencas() {
                         </div>
 
                         <div className="hide-sm">
-                          <Belt faixa={l.faixa} graus={l.graus} comTexto={false} />
+                          <Belt faixa={l.faixa} graus={l.graus} />
                         </div>
 
                         {l.aprovada_em ? (

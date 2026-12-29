@@ -72,8 +72,14 @@ const VERDE = '#22c55e'
 const PRETO = '#18181b'
 const VERMELHO = '#dc2626'
 
-/** Faixa de duas cores: corte reto na metade, na ordem em que aparece no nome. */
-const duasCores = (cima, baixo) => `linear-gradient(to bottom, ${cima} 0 50%, ${baixo} 50% 100%)`
+/**
+ * Faixa de duas cores, na ordem em que aparecem no nome: `cor` é o corte reto na
+ * metade, para fundos; `cores` são as duas separadas, para o desenho da faixa.
+ */
+const duasCores = (cima, baixo) => ({
+  cor: `linear-gradient(to bottom, ${cima} 0 50%, ${baixo} 50% 100%)`,
+  cores: [cima, baixo],
+})
 
 /**
  * As 20 graduações da IBJJF, na ordem, com o teto de graus de cada uma.
@@ -130,21 +136,21 @@ export const rotuloCategoria = (c) => {
 export const FAIXAS = [
   { valor: 'BRANCA', label: 'Branca', cor: BRANCO, graus: 4 },
 
-  { valor: 'CINZA_BRANCA', label: 'Cinza/Branca', cor: duasCores(CINZA, BRANCO), graus: 4 },
+  { valor: 'CINZA_BRANCA', label: 'Cinza/Branca', ...duasCores(CINZA, BRANCO), graus: 4 },
   { valor: 'CINZA', label: 'Cinza', cor: CINZA, graus: 4 },
-  { valor: 'CINZA_PRETA', label: 'Cinza/Preta', cor: duasCores(CINZA, PRETO), graus: 4 },
+  { valor: 'CINZA_PRETA', label: 'Cinza/Preta', ...duasCores(CINZA, PRETO), graus: 4 },
 
-  { valor: 'AMARELA_BRANCA', label: 'Amarela/Branca', cor: duasCores(AMARELO, BRANCO), graus: 4 },
+  { valor: 'AMARELA_BRANCA', label: 'Amarela/Branca', ...duasCores(AMARELO, BRANCO), graus: 4 },
   { valor: 'AMARELA', label: 'Amarela', cor: AMARELO, graus: 4 },
-  { valor: 'AMARELA_PRETA', label: 'Amarela/Preta', cor: duasCores(AMARELO, PRETO), graus: 4 },
+  { valor: 'AMARELA_PRETA', label: 'Amarela/Preta', ...duasCores(AMARELO, PRETO), graus: 4 },
 
-  { valor: 'LARANJA_BRANCA', label: 'Laranja/Branca', cor: duasCores(LARANJA, BRANCO), graus: 4 },
+  { valor: 'LARANJA_BRANCA', label: 'Laranja/Branca', ...duasCores(LARANJA, BRANCO), graus: 4 },
   { valor: 'LARANJA', label: 'Laranja', cor: LARANJA, graus: 4 },
-  { valor: 'LARANJA_PRETA', label: 'Laranja/Preta', cor: duasCores(LARANJA, PRETO), graus: 4 },
+  { valor: 'LARANJA_PRETA', label: 'Laranja/Preta', ...duasCores(LARANJA, PRETO), graus: 4 },
 
-  { valor: 'VERDE_BRANCA', label: 'Verde/Branca', cor: duasCores(VERDE, BRANCO), graus: 4 },
+  { valor: 'VERDE_BRANCA', label: 'Verde/Branca', ...duasCores(VERDE, BRANCO), graus: 4 },
   { valor: 'VERDE', label: 'Verde', cor: VERDE, graus: 4 },
-  { valor: 'VERDE_PRETA', label: 'Verde/Preta', cor: duasCores(VERDE, PRETO), graus: 4 },
+  { valor: 'VERDE_PRETA', label: 'Verde/Preta', ...duasCores(VERDE, PRETO), graus: 4 },
 
   { valor: 'AZUL', label: 'Azul', cor: '#3b82f6', graus: 4 },
   { valor: 'ROXA', label: 'Roxa', cor: '#a855f7', graus: 4 },
@@ -152,8 +158,8 @@ export const FAIXAS = [
   // a preta é a única com 6 graus, e a única de ponteira vermelha
   { valor: 'PRETA', label: 'Preta', cor: PRETO, ponta: VERMELHO, graus: 6 },
 
-  { valor: 'CORAL_PRETA', label: 'Coral (vermelha/preta)', cor: duasCores(VERMELHO, PRETO), graus: 1 },
-  { valor: 'CORAL_BRANCA', label: 'Coral (vermelha/branca)', cor: duasCores(VERMELHO, BRANCO), graus: 1 },
+  { valor: 'CORAL_PRETA', label: 'Coral (vermelha/preta)', ...duasCores(VERMELHO, PRETO), graus: 1 },
+  { valor: 'CORAL_BRANCA', label: 'Coral (vermelha/branca)', ...duasCores(VERMELHO, BRANCO), graus: 1 },
   { valor: 'VERMELHA', label: 'Vermelha', cor: VERMELHO, graus: 1 },
 ]
 

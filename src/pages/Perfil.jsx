@@ -346,9 +346,9 @@ export default function Perfil() {
           </div>
         </div>
         {profile?.faixa && (
-          <div className="col" style={{ gap: 4, alignItems: 'flex-end' }}>
+          <div className="col" style={{ gap: 4, alignItems: 'center' }}>
             <span className="small dim">Graduação atual</span>
-            <Belt faixa={profile.faixa} graus={profile.graus} />
+            <Belt faixa={profile.faixa} graus={profile.graus} tamanho="g" />
           </div>
         )}
       </div>

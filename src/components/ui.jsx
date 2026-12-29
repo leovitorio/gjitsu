@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Inbox, Loader2, X } from 'lucide-react'
 import { FAIXA_MAP } from '../lib/constants'
+import { imagemFaixa } from '../lib/faixa'
 import { iniciais } from '../lib/format'
 import { urlFoto } from '../lib/fotos'
 import { ampliarFoto } from '../lib/ampliarFoto'
@@ -287,29 +288,26 @@ export function Avatar({ nome, url, size = 'md', ampliar = true }) {
 }
 
 /* -------------------------------- Faixa -------------------------------- */
-export function Belt({ faixa, graus = 0, comTexto = true }) {
+/**
+ * A faixa amarrada, com um traço branco na tarja para cada grau.
+ * `tamanho`: 'p' nas listas, 'm' em cartões e 'g' em destaque, com o nome embaixo.
+ */
+export function Belt({ faixa, graus = 0, comTexto = true, tamanho = 'p' }) {
   if (!faixa) return <span className="dim small">—</span>
-  const info = FAIXA_MAP[faixa] ?? { label: faixa, cor: '#64748b' }
-  // o teto de graus é da própria faixa: 4 nas coloridas, 6 na preta, 1 na coral
-  const marcas = Math.min(Math.max(graus, 0), info.graus ?? 4)
+  const nome = FAIXA_MAP[faixa]?.label ?? faixa
+  const completo = graus > 0 ? `${nome} · ${graus}º grau` : nome
 
   return (
-    <span className="belt">
-      <span className="belt-bar" style={{ background: info.cor }}>
-        {/* a ponteira alarga na preta: são 6 graus no mesmo espaço de 4 */}
-        <span
-          className="belt-tip"
-          style={{ background: info.ponta ?? '#111827', width: marcas > 4 ? 20 : undefined }}
-        >
-          {/* posição em porcentagem: os graus se distribuem sozinhos, quantos forem */}
-          {Array.from({ length: marcas }).map((_, i) => (
-            <i key={i} className="belt-degree" style={{ left: `${((i + 0.5) * 100) / marcas}%` }} />
-          ))}
-        </span>
-      </span>
+    <span className={`belt belt-${tamanho}`}>
+      <img
+        className="belt-img"
+        src={imagemFaixa(faixa, graus, tamanho === 'p')}
+        alt={comTexto ? '' : `Faixa ${completo}`}
+        title={completo}
+      />
       {comTexto && (
         <span>
-          {info.label}
+          {nome}
           {graus > 0 && <span className="dim"> · {graus}º</span>}
         </span>
       )}

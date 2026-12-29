@@ -313,7 +313,7 @@ function AlunoDashboard({ profile, grade, mensalidades, resumo }) {
             </span>
           </div>
           <div style={{ marginTop: 4 }}>
-            <Belt faixa={profile?.faixa} graus={profile?.graus} />
+            <Belt faixa={profile?.faixa} graus={profile?.graus} tamanho="m" />
           </div>
           <div className="stat-foot">Faixa atual registrada pelo seu mestre</div>
         </Card>

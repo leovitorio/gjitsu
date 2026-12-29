@@ -172,7 +172,7 @@ function AbaProgresso({ academiaId, irParaMatriz }) {
                   <div style={{ minWidth: 0 }}>
                     <div className="person-name truncate">{l.nome}</div>
                     <div className="row-tight" style={{ gap: 6, marginTop: 3 }}>
-                      <Belt faixa={l.faixa} graus={l.graus} />
+                      <Belt faixa={l.faixa} graus={l.graus} tamanho="m" />
                     </div>
                     {l.filial_nome && <div className="person-meta truncate">{l.filial_nome}</div>}
                   </div>

@@ -821,35 +821,11 @@ h3 { font-size: 1.05rem; }
   font-weight: 600;
   color: var(--text-2);
 }
-.belt-bar {
-  width: 42px;
-  height: 12px;
-  border-radius: 3px;
-  border: 1px solid var(--line-2);
-  position: relative;
-  overflow: hidden;
-  flex: none;
-}
-.belt-bar .belt-tip {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: 13px;
-  background: #111827;
-  border-left: 1px solid rgba(255, 255, 255, 0.15);
-}
-.belt-bar .belt-degree {
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  width: 2px;
-  background: #fff;
-  border-radius: 1px;
-  /* a posição vem em % e é o CENTRO da marca: assim 1, 4 ou 6 graus se
-     distribuem sozinhos na ponteira, sem estourar a borda */
-  transform: translateX(-50%);
-}
+/* a imagem é 1390 × 700: a altura reservada evita a tela pular ao carregar */
+.belt-img { display: block; flex: none; width: 72px; aspect-ratio: 1390 / 700; height: auto; }
+.belt-m .belt-img { width: 112px; }
+.belt-g { flex-direction: column; gap: 4px; font-size: 0.95rem; color: var(--text); }
+.belt-g .belt-img { width: 190px; }
 
 /* Avatar */
 .avatar {
