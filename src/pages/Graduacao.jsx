@@ -319,10 +319,11 @@ function AbaMatriz({ academiaId, podeEditar }) {
         </Alert>
       )}
 
+      {/* os botões ficam no primeiro cartão, mas valem para a matriz inteira */}
       <Card>
         <CardHead
-          title="Trilho adulto"
-          subtitle="Check-ins desde a graduação anterior para chegar a cada passo"
+          title="Trilho infantil"
+          subtitle="Menores de 16 anos, depois da branca. A verde/preta leva à azul, no trilho adulto abaixo"
         >
           {podeEditar && (
             <>
@@ -333,15 +334,15 @@ function AbaMatriz({ academiaId, podeEditar }) {
             </>
           )}
         </CardHead>
-        <div className="card-body">{tabela(TRILHO_ADULTO)}</div>
+        <div className="card-body">{tabela(TRILHO_INFANTIL)}</div>
       </Card>
 
       <Card>
         <CardHead
-          title="Trilho infantil"
-          subtitle="Da branca, quem tem menos de 16 anos segue por aqui; a verde/preta leva à azul (entrada da azul, acima)"
+          title="Trilho adulto"
+          subtitle="Check-ins desde a graduação anterior para chegar a cada passo"
         />
-        <div className="card-body">{tabela(TRILHO_INFANTIL)}</div>
+        <div className="card-body">{tabela(TRILHO_ADULTO)}</div>
       </Card>
 
       <Card>
