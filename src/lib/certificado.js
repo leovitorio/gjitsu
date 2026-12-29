@@ -316,6 +316,45 @@ export async function baixarPdf(lista, { sangria = false, nome } = {}) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
+/* ------------------------------ a assinatura ------------------------------ */
+
+async function lerPixels(dados) {
+  const img = await abrirImagem(dados)
+  const c = document.createElement('canvas')
+  c.width = img.naturalWidth
+  c.height = img.naturalHeight
+  const x = c.getContext('2d', { willReadFrequently: true })
+  x.drawImage(img, 0, 0)
+  const q = x.getImageData(0, 0, c.width, c.height)
+  // a tinta é o ponto mais distante do branco
+  let onde = 0
+  let menor = 255
+  for (let i = 0; i < q.data.length; i += 4) {
+    const m = Math.min(q.data[i], q.data[i + 1], q.data[i + 2])
+    if (m < menor) { menor = m; onde = i }
+  }
+  return { c, x, q, menor, onde }
+}
+
+/** A cor da tinta da assinatura guardada, em #rrggbb. */
+export async function corDaAssinatura(dados) {
+  const { q, onde } = await lerPixels(dados)
+  return `#${[0, 1, 2].map((k) => q.data[onde + k].toString(16).padStart(2, '0')).join('')}`
+}
+
+/** Troca a cor da tinta e mantém o traço, sem precisar assinar de novo. */
+export async function pintarAssinatura(dados, cor) {
+  const { c, x, q, menor } = await lerPixels(dados)
+  if (menor === 255) return dados
+  const tinta = [1, 3, 5].map((i) => parseInt(cor.slice(i, i + 2), 16))
+  for (let i = 0; i < q.data.length; i += 4) {
+    const forca = (255 - Math.min(q.data[i], q.data[i + 1], q.data[i + 2])) / (255 - menor)
+    for (let k = 0; k < 3; k++) q.data[i + k] = Math.round(255 + (tinta[k] - 255) * forca)
+  }
+  x.putImageData(q, 0, 0)
+  return c.toDataURL('image/png')
+}
+
 /**
  * Foto de assinatura no papel → tinta preta sobre branco, recortada. Devolve
  * um PNG pequeno em data URL (é assim que ela fica guardada no banco).

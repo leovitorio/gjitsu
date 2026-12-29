@@ -6,6 +6,7 @@ import { useToast } from '../lib/toast'
 import { useAuth } from '../lib/auth'
 import { hojeISO } from '../lib/format'
 import AssinarNaTela from './AssinarNaTela'
+import CorDaTinta, { TINTA_PADRAO, tintaClara } from './CorDaTinta'
 import { academiaDoCertificado } from './BaixarCertificado'
 import { Alert, Badge, Button, Card, CardHead, Input, Loading } from './ui'
 
@@ -22,6 +23,12 @@ export default function CertificadoConfig({ academiaId }) {
   const [baixando, setBaixando] = useState(false)
   const [falhou, setFalhou] = useState(null)
   const [assinando, setAssinando] = useState(false)
+  const [cor, setCor] = useState(TINTA_PADRAO)
+  // a assinatura de onde se pinta (sempre a mesma, para o traço não gastar) e a
+  // última cor pedida: arrastar no seletor manda uma atrás da outra
+  const base = useRef('')
+  const corPedida = useRef(TINTA_PADRAO)
+  const avisouClara = useRef(0)
   const tela = useRef(null)
   const arquivo = useRef(null)
 
@@ -38,6 +45,11 @@ export default function CertificadoConfig({ academiaId }) {
       setAcademia(a)
       setD(v)
       setSalvo(JSON.stringify(v))
+      base.current = v.assinatura
+      if (v.assinatura) {
+        carregar(() => import('../lib/certificado')).then((m) => m.corDaAssinatura(v.assinatura))
+          .then((c) => { if (vivo) { corPedida.current = c; setCor(c) } }, () => {})
+      }
     })
     return () => { vivo = false }
   }, [academiaId, toastErro])
@@ -83,6 +95,24 @@ export default function CertificadoConfig({ academiaId }) {
     sucesso('Certificado salvo.')
   }
 
+  async function mudarCor(nova) {
+    if (tintaClara(nova)) {
+      if (Date.now() - avisouClara.current > 4000) toastErro('Esta cor é clara demais: a assinatura sumiria no papel.')
+      avisouClara.current = Date.now()
+      return
+    }
+    corPedida.current = nova
+    setCor(nova)
+    if (!base.current) return
+    try {
+      const { pintarAssinatura } = await carregar(() => import('../lib/certificado'))
+      const assinatura = await pintarAssinatura(base.current, nova)
+      if (corPedida.current === nova) mudar({ assinatura })
+    } catch (e) {
+      toastErro(e.message)
+    }
+  }
+
   // carrega antes de abrir: se o app estiver desatualizado, avisa agora, e não
   // depois de a pessoa ter assinado
   async function abrirAssinatura() {
@@ -107,8 +137,11 @@ export default function CertificadoConfig({ academiaId }) {
 
   async function usarImagem(f) {
     try {
-      const { lerAssinatura } = await carregar(() => import('../lib/certificado'))
-      mudar({ assinatura: await lerAssinatura(f) })
+      const { lerAssinatura, pintarAssinatura } = await carregar(() => import('../lib/certificado'))
+      const nova = await lerAssinatura(f)
+      const assinatura = await pintarAssinatura(nova, corPedida.current)
+      base.current = nova
+      mudar({ assinatura })
     } catch (x) {
       toastErro(x.message === 'Imagem não carregou.' ? 'Não consegui abrir esta imagem. Use uma foto JPG ou PNG.' : x.message)
     }
@@ -138,11 +171,17 @@ export default function CertificadoConfig({ academiaId }) {
             <Input label="Título" maxLength={80} placeholder="Ex.: Faixa preta 3º grau" value={d.cargo} onChange={(e) => mudar({ cargo: e.target.value })} />
             <Input label="Cidade" maxLength={80} placeholder="Ex.: São Paulo, SP" value={d.cidade} onChange={(e) => mudar({ cidade: e.target.value })} />
           </div>
+          {d.assinatura && (
+            <div className="row" style={{ gap: 10 }}>
+              <span className="small">Cor da assinatura</span>
+              <CorDaTinta value={cor} onChange={mudarCor} />
+            </div>
+          )}
           <div className="row" style={{ gap: 10 }}>
             <input ref={arquivo} type="file" accept="image/*" hidden onChange={lerFoto} />
             <Button icon={PenLine} onClick={abrirAssinatura}>{d.assinatura ? 'Assinar de novo' : 'Assinar na tela'}</Button>
             <Button variant="ghost" icon={ImageUp} onClick={() => arquivo.current.click()}>Enviar foto</Button>
-            {d.assinatura && <Button variant="ghost" icon={Trash2} onClick={() => mudar({ assinatura: '' })}>Remover</Button>}
+            {d.assinatura && <Button variant="ghost" icon={Trash2} onClick={() => { base.current = ''; mudar({ assinatura: '' }) }}>Remover</Button>}
             <span className="small dim" style={{ flex: 1, minWidth: 200 }}>
               Assine com o dedo no celular ou com o mouse no computador. Sem assinatura, fica a linha para assinar no papel.
             </span>
@@ -167,7 +206,7 @@ export default function CertificadoConfig({ academiaId }) {
           <Button variant="primary" icon={Save} loading={salvando} onClick={salvar}>Salvar</Button>
         </div>
       )}
-      {assinando && <AssinarNaTela onClose={() => setAssinando(false)} aoUsar={usarDesenho} />}
+      {assinando && <AssinarNaTela onClose={() => setAssinando(false)} aoUsar={usarDesenho} cor={cor} aoMudarCor={mudarCor} />}
     </>
   )
 }

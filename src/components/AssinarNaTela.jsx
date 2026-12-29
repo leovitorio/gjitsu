@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Eraser, Undo2 } from 'lucide-react'
+import CorDaTinta, { TINTA_PADRAO } from './CorDaTinta'
 import { Button, Modal } from './ui'
 
 // tamanho do desenho, fixo: girar o celular muda a escala na tela, não o traço
@@ -7,9 +8,9 @@ const L = 1500
 const A = 600
 const ESPESSURA = 9
 
-function riscar(x, pontos) {
-  x.strokeStyle = '#17181c'
-  x.fillStyle = '#17181c'
+function riscar(x, pontos, cor) {
+  x.strokeStyle = cor
+  x.fillStyle = cor
   x.lineWidth = ESPESSURA
   x.lineCap = 'round'
   x.lineJoin = 'round'
@@ -31,22 +32,22 @@ function riscar(x, pontos) {
   x.stroke()
 }
 
-/** Assinar com o dedo, a caneta ou o mouse. Devolve a imagem em `aoUsar(blob)`. */
-export default function AssinarNaTela({ onClose, aoUsar }) {
+/** Assinar com o dedo, a caneta ou o mouse. Devolve a imagem, em preto, em `aoUsar(blob)`: quem pinta é a tela do certificado. */
+export default function AssinarNaTela({ onClose, aoUsar, cor, aoMudarCor }) {
   const tela = useRef(null)
   const atual = useRef(null) // { id, pontos } do traço em andamento
   const tracos = useRef([])
   const [quantos, setQuantos] = useState(0)
   const [salvando, setSalvando] = useState(false)
 
-  function redesenhar() {
+  function redesenhar(tinta = cor) {
     const x = tela.current.getContext('2d')
     x.fillStyle = '#fff'
     x.fillRect(0, 0, L, A)
-    for (const t of tracos.current) riscar(x, t)
-    if (atual.current) riscar(x, atual.current.pontos)
+    for (const t of tracos.current) riscar(x, t, tinta)
+    if (atual.current) riscar(x, atual.current.pontos, tinta)
   }
-  useEffect(redesenhar, [])
+  useEffect(() => { redesenhar(cor) }, [cor]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function ponto(e) {
     const r = tela.current.getBoundingClientRect()
@@ -86,6 +87,7 @@ export default function AssinarNaTela({ onClose, aoUsar }) {
 
   async function usar() {
     setSalvando(true)
+    redesenhar(TINTA_PADRAO)
     const blob = await new Promise((ok) => tela.current.toBlob(ok, 'image/png'))
     await aoUsar(blob)
     setSalvando(false)
@@ -118,6 +120,7 @@ export default function AssinarNaTela({ onClose, aoUsar }) {
         <div className="row" style={{ gap: 8 }}>
           <Button size="sm" icon={Undo2} disabled={!quantos} onClick={() => voltar(false)}>Desfazer</Button>
           <Button size="sm" icon={Eraser} disabled={!quantos} onClick={() => voltar(true)}>Limpar</Button>
+          <CorDaTinta value={cor} onChange={aoMudarCor} />
           <span className="small dim">No celular, deitado fica maior.</span>
         </div>
       </div>
