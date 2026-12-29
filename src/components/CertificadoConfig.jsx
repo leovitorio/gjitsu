@@ -4,6 +4,7 @@ import { supabase, traduzErro } from '../lib/supabase'
 import { useToast } from '../lib/toast'
 import { useAuth } from '../lib/auth'
 import { hojeISO } from '../lib/format'
+import { academiaDoCertificado } from './BaixarCertificado'
 import { Alert, Button, Card, CardHead, Input, Loading } from './ui'
 
 const CAMPOS = ['assinante', 'cargo', 'cidade', 'assinatura']
@@ -25,14 +26,13 @@ export default function CertificadoConfig({ academiaId }) {
     let vivo = true
     setD(null)
     Promise.all([
-      supabase.from('academias').select('nome, logo_url, cor_tema').eq('id', academiaId).maybeSingle(),
+      academiaDoCertificado(academiaId).catch((e) => { toastErro(e.message); return {} }),
       supabase.from('certificado_config').select('assinante, cargo, cidade, assinatura').eq('academia_id', academiaId).maybeSingle(),
     ]).then(([a, c]) => {
       if (!vivo) return
-      const erro = a.error || c.error
-      if (erro) toastErro(traduzErro(erro))
+      if (c.error) toastErro(traduzErro(c.error))
       const v = Object.fromEntries(CAMPOS.map((k) => [k, c.data?.[k] ?? '']))
-      setAcademia(a.data ?? {})
+      setAcademia(a)
       setD(v)
       setSalvo(JSON.stringify(v))
     })
@@ -41,8 +41,7 @@ export default function CertificadoConfig({ academiaId }) {
 
   const exemplo = d && {
     aluno: 'Nome do Aluno', faixa: 'AZUL', graus: 0, data: hojeISO(),
-    academia: academia.nome, logo_url: academia.logo_url, cor: academia.cor_tema,
-    ...d, assinante: d.assinante.trim() || profile?.nome,
+    ...academia, ...d, assinante: d.assinante.trim() || profile?.nome,
   }
   const chave = JSON.stringify(exemplo)
 

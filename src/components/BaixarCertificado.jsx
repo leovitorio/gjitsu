@@ -12,6 +12,17 @@ export async function dadosDosCertificados(ids) {
   return data
 }
 
+/** Nome, logo e cor que vão no certificado; a mesma regra de public.certificados. */
+export async function academiaDoCertificado(academiaId) {
+  const [a, f] = await Promise.all([
+    supabase.from('academias').select('nome, logo_url, cor_tema').eq('id', academiaId).maybeSingle(),
+    supabase.from('filiais').select('logo_url').eq('academia_id', academiaId).not('logo_url', 'is', null).order('created_at').limit(1),
+  ])
+  const erro = a.error || f.error
+  if (erro) throw new Error(traduzErro(erro))
+  return { academia: a.data?.nome, logo_url: a.data?.logo_url || f.data?.[0]?.logo_url, cor: a.data?.cor_tema }
+}
+
 /** Baixa o certificado de uma graduação. A declarada pela própria pessoa não tem. */
 export default function BaixarCertificado({ graduacao, compacto = false }) {
   const { erro: toastErro } = useToast()

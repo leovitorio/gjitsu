@@ -13669,7 +13669,11 @@ stable
 security definer
 set search_path = public
 as $$
-  select g.id, p.nome, g.faixa, g.graus, g.data, a.nome, a.logo_url, a.cor_tema,
+  select g.id, p.nome, g.faixa, g.graus, g.data, a.nome,
+         -- a logo costuma estar só na unidade: vale a da primeira
+         coalesce(a.logo_url, (select f.logo_url from public.filiais f
+                                where f.academia_id = a.id and f.logo_url is not null
+                                order by f.created_at limit 1)), a.cor_tema,
          coalesce(nullif(btrim(c.assinante), ''), m.nome), c.cargo, c.cidade, c.assinatura
     from public.graduacoes g
     join public.profiles p on p.id = g.aluno_id

@@ -8,7 +8,7 @@ import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import { FAIXAS, FAIXA_MAP, maxGraus } from '../lib/constants'
 import { data as fmtData, hojeISO, numero } from '../lib/format'
-import { dadosDosCertificados } from './BaixarCertificado'
+import { academiaDoCertificado, dadosDosCertificados } from './BaixarCertificado'
 import { Alert, Avatar, Badge, Belt, Button, Card, CardHead, Empty, Input, Loading, Modal, Segmented, Select, SelectMenu, TableWrap } from './ui'
 
 /*
@@ -579,13 +579,12 @@ function Certificados({ lista, itens, academiaId, onClose }) {
     }
     // antes de efetivar não há graduação no histórico: monta com a lista
     const [a, c] = await Promise.all([
-      supabase.from('academias').select('nome, logo_url, cor_tema').eq('id', academiaId).single(),
+      academiaDoCertificado(academiaId),
       supabase.from('certificado_config').select('assinante, cargo, cidade, assinatura').eq('academia_id', academiaId).maybeSingle(),
     ])
-    if (a.error || c.error) throw new Error(traduzErro(a.error || c.error))
+    if (c.error) throw new Error(traduzErro(c.error))
     return escolhidos.map((i) => ({
-      ...c.data, assinante: c.data?.assinante || profile?.nome,
-      academia: a.data.nome, logo_url: a.data.logo_url, cor: a.data.cor_tema,
+      ...a, ...c.data, assinante: c.data?.assinante || profile?.nome,
       aluno: i.aluno?.nome, faixa: i.faixa, graus: i.graus, data: lista.data,
     }))
   }
