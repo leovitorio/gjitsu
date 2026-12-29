@@ -11921,8 +11921,11 @@ begin
                           from public.presencas pr where pr.aluno_id = any(v_ids)),
     'graduacoes',      (select coalesce(jsonb_agg(to_jsonb(g)), '[]'::jsonb)
                           from public.graduacoes g where g.aluno_id = any(v_ids)),
+    -- só as efetivadas: antes disso a faixa é surpresa
     'listas_graduacao', (select coalesce(jsonb_agg(to_jsonb(gi)), '[]'::jsonb)
-                          from public.graduacao_lista_itens gi where gi.aluno_id = any(v_ids)),
+                          from public.graduacao_lista_itens gi
+                          join public.graduacao_listas gl on gl.id = gi.lista_id
+                         where gi.aluno_id = any(v_ids) and gl.efetivada_em is not null),
     'presencas_graduacao', (select coalesce(jsonb_agg(to_jsonb(gp)), '[]'::jsonb)
                           from public.graduacao_presencas gp where gp.user_id = any(v_ids)),
     'contratos',       (select coalesce(jsonb_agg(to_jsonb(ct)), '[]'::jsonb)
