@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { carregar } from '../lib/carregar'
-import { FileDown, ImageUp, Save, Trash2 } from 'lucide-react'
+import { FileDown, ImageUp, PenLine, Save, Trash2 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
 import { useToast } from '../lib/toast'
 import { useAuth } from '../lib/auth'
 import { hojeISO } from '../lib/format'
+import AssinarNaTela from './AssinarNaTela'
 import { academiaDoCertificado } from './BaixarCertificado'
-import { Alert, Button, Card, CardHead, Input, Loading } from './ui'
+import { Alert, Badge, Button, Card, CardHead, Input, Loading } from './ui'
 
 const CAMPOS = ['assinante', 'cargo', 'cidade', 'assinatura']
 
@@ -20,6 +21,7 @@ export default function CertificadoConfig({ academiaId }) {
   const [salvando, setSalvando] = useState(false)
   const [baixando, setBaixando] = useState(false)
   const [falhou, setFalhou] = useState(null)
+  const [assinando, setAssinando] = useState(false)
   const tela = useRef(null)
   const arquivo = useRef(null)
 
@@ -81,10 +83,29 @@ export default function CertificadoConfig({ academiaId }) {
     sucesso('Certificado salvo.')
   }
 
-  async function lerFoto(e) {
+  // carrega antes de abrir: se o app estiver desatualizado, avisa agora, e não
+  // depois de a pessoa ter assinado
+  async function abrirAssinatura() {
+    try {
+      await carregar(() => import('../lib/certificado'))
+      setAssinando(true)
+    } catch (e) {
+      toastErro(e.message)
+    }
+  }
+
+  async function usarDesenho(blob) {
+    await usarImagem(blob)
+    setAssinando(false)
+  }
+
+  function lerFoto(e) {
     const f = e.target.files?.[0]
     e.target.value = ''
-    if (!f) return
+    if (f) usarImagem(f)
+  }
+
+  async function usarImagem(f) {
     try {
       const { lerAssinatura } = await carregar(() => import('../lib/certificado'))
       mudar({ assinatura: await lerAssinatura(f) })
@@ -119,10 +140,11 @@ export default function CertificadoConfig({ academiaId }) {
           </div>
           <div className="row" style={{ gap: 10 }}>
             <input ref={arquivo} type="file" accept="image/*" hidden onChange={lerFoto} />
-            <Button icon={ImageUp} onClick={() => arquivo.current.click()}>{d.assinatura ? 'Trocar assinatura' : 'Enviar assinatura'}</Button>
+            <Button icon={PenLine} onClick={abrirAssinatura}>{d.assinatura ? 'Assinar de novo' : 'Assinar na tela'}</Button>
+            <Button variant="ghost" icon={ImageUp} onClick={() => arquivo.current.click()}>Enviar foto</Button>
             {d.assinatura && <Button variant="ghost" icon={Trash2} onClick={() => mudar({ assinatura: '' })}>Remover</Button>}
             <span className="small dim" style={{ flex: 1, minWidth: 200 }}>
-              Opcional: uma foto da assinatura em papel branco. Sem ela, fica a linha para assinar à mão.
+              Assine com o dedo no celular ou com o mouse no computador. Sem assinatura, fica a linha para assinar no papel.
             </span>
           </div>
         </div>
@@ -138,6 +160,14 @@ export default function CertificadoConfig({ academiaId }) {
             style={{ width: '100%', maxWidth: 900, height: 'auto', display: 'block', margin: '0 auto', background: '#fff', borderRadius: 6 }} />
         </div>
       </Card>
+
+      {JSON.stringify(d) !== salvo && (
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <Badge tom="warn">Alterações não salvas</Badge>
+          <Button variant="primary" icon={Save} loading={salvando} onClick={salvar}>Salvar</Button>
+        </div>
+      )}
+      {assinando && <AssinarNaTela onClose={() => setAssinando(false)} aoUsar={usarDesenho} />}
     </>
   )
 }
