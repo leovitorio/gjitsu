@@ -15,6 +15,7 @@ import { supabase, traduzErro } from '../lib/supabase'
 import { useAcademia } from '../lib/academia'
 import { useToast } from '../lib/toast'
 import EscolhaAcademia from '../components/EscolhaAcademia'
+import TreinoCard, { DiaCab } from '../components/TreinoCard'
 import { BarraTempo, DESCANSO } from '../components/PlanoTempo'
 import {
   DIAS_SEMANA,
@@ -58,6 +59,13 @@ const minutosDe = (t) => {
 
 /** 1150 → '19:10' */
 const relogio = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
+
+/** O treino está acontecendo neste instante (para o dia de hoje). */
+const emAndamento = (h) => {
+  const d = new Date()
+  const agora = d.getHours() * 60 + d.getMinutes()
+  return minutosDe(h.hora_inicio) <= agora && agora < minutosDe(h.hora_fim)
+}
 
 const duracaoMin = (h) => minutosDe(h.hora_fim) - minutosDe(h.hora_inicio)
 
@@ -210,55 +218,42 @@ export default function Calendario() {
                       key={d.valor}
                       className={`grade-col${d.treinos.length ? '' : ' vazia'}${d.iso === hoje ? ' hoje' : ''}`}
                     >
-                      <div className="grade-cab">
-                        {/* hoje: o cabeçalho já vem destacado; um selo "Hoje" a
-                            mais não cabia na coluna estreita do modo agenda */}
-                        <span>
-                          {d.label}{' '}
-                          <span className="dim">
-                            {d.iso === hoje ? 'hoje' : fmtData(d.iso, { day: '2-digit', month: '2-digit' })}
-                          </span>
-                        </span>
-                        <Badge>{numero(d.treinos.length)}</Badge>
-                      </div>
+                      <DiaCab
+                        label={d.iso === hoje ? 'Hoje' : d.label}
+                        numero={d.iso.slice(8)}
+                        total={d.treinos.length}
+                      />
 
                       <div className="grade-itens">
                         {d.treinos.length === 0 ? (
                           <div className="grade-vazio">Sem treinos</div>
                         ) : (
                           d.treinos.map(({ h, plano }) => (
-                            <button
-                              type="button"
+                            <TreinoCard
                               key={h.id}
-                              className="grade-item cal-item"
-                              style={{ borderLeftColor: TIPO_TREINO_MAP[h.tipo]?.cor ?? 'var(--text-3)' }}
+                              inicio={h.hora_inicio}
+                              fim={h.hora_fim}
+                              tipo={h.tipo}
+                              agora={d.iso === hoje && emAndamento(h)}
+                              tags={h.publico !== 'MISTO' ? [{ texto: PUBLICO_TREINO_MAP[h.publico]?.label ?? h.publico }] : []}
+                              linhas={[
+                                ...(filiais.length > 1 ? [{ icon: MapPin, texto: h.filial_nome }] : []),
+                                ...(h.professores ? [{ icon: User, texto: h.professores }] : []),
+                              ]}
                               onClick={() => setAberto({ h, dia: d.iso, plano })}
                             >
-                              <div className="grade-hora">{hora(h.hora_inicio)} – {hora(h.hora_fim)}</div>
-
-                              <div className="row-tight" style={{ gap: 4 }}>
-                                <Badge tom={h.tipo === 'KIMONO' ? 'brand' : 'accent'}>
-                                  {TIPO_TREINO_MAP[h.tipo]?.label ?? h.tipo}
-                                </Badge>
-                                {h.publico !== 'MISTO' && (
-                                  <Badge tom="info">{PUBLICO_TREINO_MAP[h.publico]?.label}</Badge>
-                                )}
-                              </div>
-
-                              {filiais.length > 1 && <div className="small dim truncate">{h.filial_nome}</div>}
-
                               {plano ? (
-                                <div className="cal-plano">
-                                  <span className="small cal-plano-titulo">
-                                    <ClipboardList size={11} />
+                                <>
+                                  <span className="treino-plano">
+                                    <ClipboardList size={13} />
                                     <span className="truncate">{plano.titulo || 'Treino planejado'}</span>
                                   </span>
                                   <BarraTempo duracao={duracaoMin(h)} itens={plano.sequencia ?? []} />
-                                </div>
+                                </>
                               ) : (
-                                <div className="small dim">Sem planejamento</div>
+                                <span className="treino-sem">Sem planejamento</span>
                               )}
-                            </button>
+                            </TreinoCard>
                           ))
                         )}
                       </div>

@@ -18,6 +18,7 @@ import { supabase, traduzErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
+import TreinoCard, { DiaCab } from '../components/TreinoCard'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import {
@@ -50,8 +51,6 @@ import {
 const UTEIS = [1, 2, 3, 4, 5]
 const NIVEIS = ['Todos', 'Iniciante', 'Intermediário', 'Avançado', 'Competição']
 const FAIXAS_ETARIAS = ['Adulto', 'Infantil', 'Juvenil', 'Master', 'Livre']
-
-const corDoTipo = (tipo) => TIPO_TREINO_MAP[tipo]?.cor ?? 'var(--brand)'
 
 /**
  * Um treino é o mesmo slot quando cai no mesmo dia, na mesma faixa de horário
@@ -508,10 +507,7 @@ export default function Horarios() {
 
                 return (
                   <div className={`grade-col${grupos.length ? '' : ' vazia'}`} key={d.valor}>
-                    <div className="grade-cab">
-                      <span>{d.label}</span>
-                      <Badge>{numero(grupos.length)}</Badge>
-                    </div>
+                    <DiaCab label={d.label} total={grupos.length} />
 
                     <div className="grade-itens">
                     {grupos.length === 0 ? (
@@ -526,88 +522,56 @@ export default function Horarios() {
                         const varias = grupo.length > 1
 
                         return (
-                          <div
-                            className="grade-item"
+                          <TreinoCard
                             key={chaveSlot(base)}
-                            style={{ borderLeftColor: tipo ? corDoTipo(tipo) : 'var(--text-3)' }}
-                          >
-                            <div style={{ minWidth: 0 }}>
-                              <div className="grade-hora">
-                                {hora(base.hora_inicio)} – {hora(base.hora_fim)}
-                              </div>
-
-                              <div className="row-tight" style={{ margin: '4px 0', gap: 4 }}>
-                                {!umaModalidade && (
-                                  <Badge tom={MODALIDADE_MAP[base.modalidade]?.tom}>
-                                    {MODALIDADE_MAP[base.modalidade]?.label ?? base.modalidade}
-                                  </Badge>
-                                )}
-                                {tipo ? (
-                                  <Badge tom={tipo === 'KIMONO' ? 'brand' : 'accent'}>
-                                    {TIPO_TREINO_MAP[tipo]?.label}
-                                  </Badge>
-                                ) : (
-                                  <Badge>Kimono e No-Gi</Badge>
-                                )}
-                                {publico
-                                  ? publico !== 'MISTO' && (
-                                      <Badge tom="info">{PUBLICO_TREINO_MAP[publico]?.label}</Badge>
-                                    )
-                                  : <Badge>Públicos diferentes</Badge>}
-                                {grupo.some((h) => h.aceita_experimental) && (
-                                  <Badge tom="ok">
-                                    {grupo.every((h) => h.aceita_experimental) ? 'Aula experimental' : 'Experimental em parte'}
-                                  </Badge>
-                                )}
-                              </div>
-
-                              {varias ? (
-                                <>
-                                  <Badge tom="brand">
-                                    <MapPin size={11} /> {numero(grupo.length)} filiais
-                                  </Badge>
-                                  <div className="small dim truncate" title={grupo.map((h) => h.filial_nome).join(', ')}>
-                                    {grupo.map((h) => h.filial_nome).join(' · ')}
-                                  </div>
-                                </>
-                              ) : (
-                                <div className="small dim truncate">{base.filial_nome}</div>
-                              )}
-
-                              <div className="small dim truncate">
-                                {nivel ?? 'Níveis diferentes'}
-                                {unico(grupo, 'faixa_etaria') ? ` · ${base.faixa_etaria}` : ''}
-                              </div>
-
-                              {professores && (
-                                <div className="small dim truncate" title={professores}>
-                                  <User size={10} style={{ display: 'inline', marginRight: 3 }} />
-                                  {professores}
-                                </div>
-                              )}
-                            </div>
-
-                            {podeGerir && (
-                              <div className="grade-acoes">
+                            inicio={base.hora_inicio}
+                            fim={base.hora_fim}
+                            tipo={tipo}
+                            tags={[
+                              !umaModalidade && { texto: MODALIDADE_MAP[base.modalidade]?.label ?? base.modalidade },
+                              !publico && { texto: 'Públicos diferentes' },
+                              publico && publico !== 'MISTO' && { texto: PUBLICO_TREINO_MAP[publico]?.label ?? publico },
+                              grupo.some((h) => h.aceita_experimental) && {
+                                texto: grupo.every((h) => h.aceita_experimental) ? 'Aula experimental' : 'Experimental em parte',
+                                tom: 'ok',
+                              },
+                            ].filter(Boolean)}
+                            linhas={[
+                              varias
+                                ? {
+                                    icon: MapPin,
+                                    texto: `${numero(grupo.length)} filiais: ${grupo.map((h) => h.filial_nome).join(', ')}`,
+                                  }
+                                : { icon: MapPin, texto: base.filial_nome },
+                              {
+                                icon: Layers,
+                                texto: `${nivel ?? 'Níveis diferentes'}${unico(grupo, 'faixa_etaria') ? ` · ${base.faixa_etaria}` : ''}`,
+                              },
+                              professores && { icon: User, texto: professores },
+                            ].filter(Boolean)}
+                            acoes={podeGerir && (
+                              <>
                                 <button
+                                  type="button"
                                   className="grade-remover"
                                   onClick={() => abrirEdicao(grupo)}
                                   aria-label="Editar horário"
                                   title={varias ? `Editar (${grupo.length} filiais)` : 'Editar'}
                                 >
-                                  <Pencil size={13} />
+                                  <Pencil size={14} />
                                 </button>
                                 <button
-                                  className="grade-remover"
+                                  type="button"
+                                  className="grade-remover perigo"
                                   onClick={() => excluirGrupo(grupo)}
                                   aria-label="Remover horário"
                                   title="Remover"
                                 >
-                                  <X size={14} />
+                                  <X size={15} />
                                 </button>
-                              </div>
+                              </>
                             )}
-                          </div>
+                          />
                         )
                       })
                     )}
