@@ -3,7 +3,7 @@
  *
  *   1) testa o schema.sql num banco em memória e as funções com serviços simulados
  *   2) aplica o schema.sql no banco de verdade, tudo ou nada
- *   3) publica as funções enviar-notificacoes e catraca-push
+ *   3) publica as funções enviar-notificacoes, catraca-push e cobranca-pix
  *   4) confere se tudo está respondendo
  *
  * npm run supabase -- --conferir   só olha, não muda nada
@@ -72,13 +72,13 @@ async function principal() {
   console.log(`Banco acessível: ${Object.keys(antes).length} tabelas, ${Object.values(antes).reduce((a, b) => a + b, 0)} registros.`)
 
   if (!process.argv.includes('--conferir')) {
-    for (const t of ['banco', 'funcao', 'push']) execSync(`npm run --silent ${t} --prefix testes`, { cwd: RAIZ, stdio: 'inherit' })
+    for (const t of ['banco', 'funcao', 'push', 'cobranca']) execSync(`npm run --silent ${t} --prefix testes`, { cwd: RAIZ, stdio: 'inherit' })
 
     await sql(montar(readFileSync(RAIZ + 'sql/schema.sql', 'utf8')))
     const depois = await contar()
     console.log(`Banco atualizado: ${Object.keys(depois).length} tabelas. Novas: ${Object.keys(depois).filter((t) => !(t in antes)).join(', ') || 'nenhuma'}.`)
 
-    execSync(`npx --yes supabase@3.8.0 functions deploy enviar-notificacoes catraca-push --remote=${REF} --no-verify-jwt --use-api --yes`, {
+    execSync(`npx --yes supabase@3.8.0 functions deploy enviar-notificacoes catraca-push cobranca-pix --remote=${REF} --no-verify-jwt --use-api --yes`, {
       cwd: RAIZ, stdio: 'inherit', env: { ...process.env, SUPABASE_ACCESS_TOKEN: token },
     })
   }
@@ -92,6 +92,9 @@ async function principal() {
   // token bem formado, mas de nenhuma catraca: passa pelo banco e tem de ser recusado
   const c = await fetch(`${URL_PROJETO}/functions/v1/catraca-push/${'0'.repeat(32)}/${Math.floor(Date.now() / 1000)}/push`)
   console.log(`Função da catraca: ${c.status === 404 && (await c.text()) === 'nao encontrado' ? 'respondendo' : `NÃO (${c.status})`}`)
+  // sem login tem de recusar; um aviso sem número de pagamento é aceito e ignorado
+  const p = await Promise.all(['gerar', 'aviso'].map((r) => fetch(`${URL_PROJETO}/functions/v1/cobranca-pix/${r}`, { method: 'POST' }).then((x) => x.status)))
+  console.log(`Função do Pix: ${p.join() === '401,200' ? 'respondendo' : `NÃO (${p})`}`)
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

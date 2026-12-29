@@ -199,7 +199,7 @@ export default function Privacidade() {
 
           <section>
             <h2>5. Quem mais tem acesso</h2>
-            <p>Os seus dados ficam guardados na estrutura de três fornecedores, e em mais ninguém:</p>
+            <p>Os seus dados ficam guardados na estrutura destes fornecedores, e em mais ninguém:</p>
             <ul>
               <li>
                 <b>Supabase</b> — banco de dados, contas e arquivos. Servidores fora do Brasil.
@@ -210,6 +210,10 @@ export default function Privacidade() {
               <li>
                 <b>OpenStreetMap</b> — mapa das unidades. Recebe apenas o <i>endereço da academia</i>,
                 nunca dado de aluno.
+              </li>
+              <li>
+                <b>Mercado Pago</b> — só para o dono da academia que paga a assinatura do GJITSU por Pix.
+                Recebe o primeiro nome, o e-mail e o valor, para gerar a cobrança. Nunca dado de aluno.
               </li>
             </ul>
             <p>

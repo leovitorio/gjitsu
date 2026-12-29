@@ -22,6 +22,7 @@ import {
   TableWrap,
   Textarea,
 } from '../components/ui'
+import PagamentosAssinaturas from '../components/PagamentosAssinaturas'
 
 /*
  * Quem pode criar academias e unidades — a visão do ADM do sistema.
@@ -457,6 +458,8 @@ export default function Assinaturas() {
           </TableWrap>
         )}
       </Card>
+
+      <PagamentosAssinaturas aoMudar={carregar} />
 
       {/* ---------------------------- modal plano ---------------------------- */}
       <Modal

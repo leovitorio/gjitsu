@@ -25,6 +25,7 @@
 --   12. LGPD (consentimento, dado sensível, direitos do titular, retenção)
 --   13. Trava do check-in por inadimplência
 --   14. Notificações no celular (push)
+--   15. Cobrança da assinatura por Pix (Mercado Pago)
 -- ============================================================================
 
 
@@ -2638,7 +2639,7 @@ begin
     'pode',           v_a.vigente and v_usadas < v_max and v_fil < v_maxf,
     'motivo',         case
                         when not v_a.vigente then
-                          'Sua assinatura não está em vigor. Renove com o administrador do sistema para criar academias.'
+                          'Sua assinatura não está em vigor. Abra Minha assinatura para ver como renovar e voltar a criar academias.'
                         when v_usadas >= v_max then
                           format('Seu plano permite %s academia(s) e você já tem %s. Para criar outra, amplie o plano com o administrador do sistema.', v_max, v_usadas)
                         when v_fil >= v_maxf then
@@ -12655,6 +12656,7 @@ create trigger trg_notificar after insert or update on public.pedidos_loja
 --   aviso programado   no dia em que entra no ar
 --   aviso recorrente   no primeiro dia de cada ocorrência
 --   mensalidade        no dia do vencimento e, se seguir em aberto, 3 dias depois
+--   assinatura GJITSU  7, 3 e 0 dias antes de vencer, e 3 dias depois (ao dono)
 -- ---------------------------------------------------------------------------
 create or replace function public.rotina_notificacoes()
 returns void
@@ -12698,6 +12700,24 @@ begin
           'A mensalidade de ' || r.academia || ' venceu em ' || to_char(r.vencimento, 'DD/MM')
             || '. Se já pagou, fale com a recepção.', '/perfil', 'mensalidade:' || r.id || ':aberta', true);
       end if;
+    end loop;
+
+    -- só quem tem plano com preço: é quem consegue gerar o Pix
+    for r in
+      select s.user_id, s.valida_ate
+        from public.assinaturas s
+        join public.planos_sistema pl on pl.id = s.plano_id
+       where s.status in ('ATIVA', 'TESTE')
+         and coalesce(pl.valor_mensal, pl.valor_anual, 0) > 0
+         and s.valida_ate in (v_hoje + 7, v_hoje + 3, v_hoje, v_hoje - 3)
+    loop
+      perform public.notificar(array[r.user_id],
+        case when r.valida_ate < v_hoje then 'Assinatura vencida' else 'Assinatura do GJITSU' end,
+        case when r.valida_ate < v_hoje then 'Sua assinatura venceu em ' || to_char(r.valida_ate, 'DD/MM')
+             when r.valida_ate = v_hoje then 'Sua assinatura vence hoje'
+             else 'Sua assinatura vence em ' || (r.valida_ate - v_hoje) || ' dias' end
+          || '. Gere o Pix em Minha assinatura.',
+        '/assinatura', 'assinatura:' || r.valida_ate || ':' || (r.valida_ate - v_hoje));
     end loop;
   end if;
 
@@ -12783,6 +12803,281 @@ to authenticated;
 grant execute on function
   public.pegar_notificacoes(integer),
   public.devolver_notificacoes(uuid[])
+to service_role;
+
+
+-- ============================================================================
+-- 15. COBRANÇA DA ASSINATURA POR PIX (Mercado Pago)
+-- ----------------------------------------------------------------------------
+-- O dono da academia gera o Pix em "Minha assinatura"; o dinheiro cai na conta
+-- do Mercado Pago do administrador; confirmado o pagamento, a validade avança
+-- sozinha. Quem conversa com o Mercado Pago é a função cobranca-pix
+-- (supabase/functions), com o Access Token guardado nos segredos dela — nunca
+-- no banco nem na tela.
+--
+-- O valor sai SEMPRE do plano, aqui no banco: a tela só escolhe entre mensal e
+-- anual. E nenhuma das funções que mexem em cobrança é chamada pela tela: só
+-- pela função, como service_role, depois de perguntar ao Mercado Pago.
+--
+-- Assinatura sem vencimento (valida_ate nulo) não tem o que cobrar: a cobrança
+-- de cada um começa quando o ADM põe a data em Sistema → Assinaturas.
+-- ============================================================================
+create table if not exists public.assinatura_pagamentos (
+  id          uuid primary key default gen_random_uuid(),
+  -- a conta pode ser excluída; o registro do dinheiro fica
+  user_id     uuid references public.profiles (id) on delete set null,
+  plano_id    uuid references public.planos_sistema (id) on delete set null,
+  plano_nome  text not null,
+  periodo     text not null check (periodo in ('MENSAL','ANUAL')),
+  valor       numeric(10,2) not null check (valor > 0),
+  status      text not null default 'PENDENTE'
+              check (status in ('PENDENTE','PAGO','EXPIRADO','ERRO','DEVOLVIDO')),
+  mp_id       text unique,
+  copia_cola  text,
+  qr_base64   text,
+  expira_em   timestamptz,
+  pago_em     timestamptz,
+  -- o período que este pagamento comprou
+  valida_de   date,
+  valida_ate  date,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create index if not exists assinatura_pagamentos_user_idx on public.assinatura_pagamentos (user_id, created_at desc);
+
+comment on table  public.assinatura_pagamentos is 'Cobranças por Pix da assinatura do GJITSU. Escrita só pela função cobranca-pix.';
+comment on column public.assinatura_pagamentos.mp_id is 'Número do pagamento no Mercado Pago.';
+
+drop trigger if exists set_updated_at on public.assinatura_pagamentos;
+create trigger set_updated_at before update on public.assinatura_pagamentos
+  for each row execute function public.tg_set_updated_at();
+
+-- cada um vê as próprias cobranças; o ADM vê todas; ninguém escreve pela API
+alter table public.assinatura_pagamentos enable row level security;
+revoke all on public.assinatura_pagamentos from public, anon, authenticated;
+grant  select on public.assinatura_pagamentos to authenticated;
+grant  all on public.assinatura_pagamentos to service_role;
+drop policy if exists assinatura_pagamentos_select on public.assinatura_pagamentos;
+create policy assinatura_pagamentos_select on public.assinatura_pagamentos
+  for select to authenticated
+  using (user_id = auth.uid() or public.is_adm());
+
+-- ---------------------------------------------------------------------------
+-- Abre uma cobrança. Um Pix igual que ainda vale é devolvido em vez de criar
+-- outro: tocar duas vezes no botão não gera duas cobranças.
+-- ---------------------------------------------------------------------------
+create or replace function public.cobranca_abrir(p_user uuid, p_periodo text)
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_a     public.assinaturas%rowtype;
+  v_pl    public.planos_sistema%rowtype;
+  v_p     public.assinatura_pagamentos%rowtype;
+  v_pes   record;
+  v_valor numeric(10,2);
+  v_nova  boolean := false;
+begin
+  if p_periodo is null or p_periodo not in ('MENSAL','ANUAL') then
+    raise exception 'Escolha mensal ou anual.';
+  end if;
+
+  -- trava a assinatura: dois toques ao mesmo tempo entram um de cada vez
+  select * into v_a from public.assinaturas where user_id = p_user for update;
+  if not found then
+    raise exception 'Você não tem uma assinatura do GJITSU. Fale com o administrador do sistema.';
+  end if;
+  if v_a.status in ('SUSPENSA','CANCELADA') then
+    raise exception 'Sua assinatura está %. Fale com o administrador do sistema.', lower(v_a.status);
+  end if;
+  if v_a.valida_ate is null then
+    raise exception 'Sua assinatura não tem vencimento: não há nada a pagar.';
+  end if;
+  if v_a.valida_ate > current_date + 400 then
+    raise exception 'Sua assinatura já está paga até %.', to_char(v_a.valida_ate, 'DD/MM/YYYY');
+  end if;
+
+  select * into v_pl from public.planos_sistema where id = v_a.plano_id;
+  if not found then
+    raise exception 'Sua assinatura está sem plano definido. Fale com o administrador do sistema.';
+  end if;
+  v_valor := case p_periodo when 'MENSAL' then v_pl.valor_mensal else v_pl.valor_anual end;
+  if coalesce(v_valor, 0) <= 0 then
+    raise exception 'O plano % não tem preço %. Fale com o administrador do sistema.', v_pl.nome, lower(p_periodo);
+  end if;
+
+  select * into v_p from public.assinatura_pagamentos
+   where user_id = p_user and status = 'PENDENTE' and periodo = p_periodo
+     and plano_id = v_pl.id and valor = v_valor
+     and copia_cola is not null and expira_em > now() + interval '10 minutes'
+   order by created_at desc limit 1;
+
+  if not found then
+    if (select count(*) from public.assinatura_pagamentos
+         where user_id = p_user and created_at > now() - interval '1 hour') >= 10 then
+      raise exception 'Muitas cobranças em pouco tempo. Tente de novo mais tarde.';
+    end if;
+    insert into public.assinatura_pagamentos (user_id, plano_id, plano_nome, periodo, valor)
+    values (p_user, v_pl.id, v_pl.nome, p_periodo, v_valor)
+    returning * into v_p;
+    v_nova := true;
+  end if;
+
+  select nome, email into v_pes from public.profiles where id = p_user;
+  return json_build_object(
+    'nova', v_nova, 'id', v_p.id, 'plano', v_p.plano_nome, 'periodo', v_p.periodo, 'valor', v_p.valor,
+    'copia_cola', v_p.copia_cola, 'qr_base64', v_p.qr_base64, 'expira_em', v_p.expira_em,
+    'nome', v_pes.nome, 'email', v_pes.email);
+end;
+$$;
+
+-- O que o Mercado Pago devolveu ao criar o Pix.
+create or replace function public.cobranca_gravar(
+  p_id uuid, p_mp_id text, p_copia_cola text, p_qr_base64 text, p_expira_em timestamptz
+)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.assinatura_pagamentos
+     set mp_id = p_mp_id, copia_cola = p_copia_cola, qr_base64 = p_qr_base64, expira_em = p_expira_em
+   where id = p_id and status = 'PENDENTE';
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Pagamento aprovado: avança a validade. Pode ser chamada quantas vezes for (o
+-- Mercado Pago repete os avisos, e a tela também pergunta): só a primeira conta.
+--
+-- Quem paga em dia não perde os dias que faltam; quem paga atrasado recomeça
+-- de hoje, sem pagar pelo tempo parado. Suspensa ou cancelada pelo ADM no meio
+-- do caminho: o dinheiro é registrado, e a situação continua sendo a do ADM.
+-- ---------------------------------------------------------------------------
+create or replace function public.cobranca_confirmar(
+  p_id uuid, p_mp_id text, p_valor numeric, p_pago_em timestamptz
+)
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_p     public.assinatura_pagamentos%rowtype;
+  v_a     public.assinaturas%rowtype;
+  v_hoje  date := (now() at time zone 'America/Sao_Paulo')::date;
+  v_base  date;
+  v_nova  date;
+  v_nome  text;
+begin
+  select * into v_p from public.assinatura_pagamentos where id = p_id for update;
+  if not found then
+    return json_build_object('ok', false, 'motivo', 'cobrança não encontrada');
+  end if;
+  if v_p.status in ('PAGO','DEVOLVIDO') then
+    return json_build_object('ok', true, 'repetido', true, 'valida_ate', v_p.valida_ate);
+  end if;
+  if v_p.mp_id is not null and v_p.mp_id <> p_mp_id then
+    raise exception 'o pagamento % não é o da cobrança %', p_mp_id, p_id;
+  end if;
+  if p_valor is null or p_valor < v_p.valor then
+    raise exception 'valor pago (%) menor que o da cobrança (%)', p_valor, v_p.valor;
+  end if;
+
+  select * into v_a from public.assinaturas where user_id = v_p.user_id for update;
+  if found and v_a.valida_ate is not null then
+    v_base := greatest(v_a.valida_ate, v_hoje);
+    v_nova := (v_base + case v_p.periodo when 'ANUAL' then interval '1 year' else interval '1 month' end)::date;
+    update public.assinaturas
+       set valida_ate = v_nova,
+           status     = case when status = 'TESTE' then 'ATIVA' else status end
+     where id = v_a.id;
+
+    -- o mesmo que definir_assinatura faz: em vigor, a pessoa é dona de rede
+    if v_a.status in ('ATIVA','TESTE') then
+      perform set_config('gjiu.bypass_perfil', 'on', true);
+      update public.profiles set role = 'MESTRE_ADM'
+       where id = v_p.user_id and role::text not in ('ADM','MESTRE_ADM');
+      perform set_config('gjiu.bypass_perfil', 'off', true);
+    end if;
+  end if;
+
+  update public.assinatura_pagamentos
+     set status = 'PAGO', mp_id = p_mp_id, pago_em = coalesce(p_pago_em, now()),
+         valida_de = v_base, valida_ate = v_nova
+   where id = p_id;
+
+  -- avisar é cortesia: um erro aqui não pode desfazer o pagamento
+  begin
+    select nome into v_nome from public.profiles where id = v_p.user_id;
+    if v_nova is not null then
+      perform public.notificar(array[v_p.user_id], 'Pagamento confirmado',
+        'Sua assinatura do GJITSU vale até ' || to_char(v_nova, 'DD/MM/YYYY') || '.',
+        '/assinatura', 'cobranca:' || p_id || ':paga');
+    end if;
+    perform public.notificar(
+      (select array_agg(id) from public.profiles where role = 'ADM'), 'Assinatura paga',
+      coalesce(v_nome, 'Conta excluída') || ' pagou R$ ' || replace(v_p.valor::text, '.', ',')
+        || ' (' || v_p.plano_nome || ', ' || lower(v_p.periodo) || ').'
+        || case when v_nova is null then ' A validade não mudou: confira a assinatura.' else '' end,
+      '/sistema/assinaturas', 'cobranca:' || p_id || ':recebida');
+  exception when others then
+    raise warning 'Pagamento % sem notificação: %', p_id, sqlerrm;
+  end;
+
+  return json_build_object('ok', true, 'repetido', false, 'valida_ate', v_nova);
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- A cobrança acabou sem pagamento (EXPIRADO, ERRO) ou o dinheiro voltou
+-- (DEVOLVIDO). Devolução não mexe na validade sozinha: o ADM é avisado e decide.
+-- ---------------------------------------------------------------------------
+create or replace function public.cobranca_encerrar(p_id uuid, p_status text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_p public.assinatura_pagamentos%rowtype;
+begin
+  if p_status in ('EXPIRADO','ERRO') then
+    update public.assinatura_pagamentos set status = p_status where id = p_id and status = 'PENDENTE';
+  elsif p_status = 'DEVOLVIDO' then
+    update public.assinatura_pagamentos set status = 'DEVOLVIDO'
+     where id = p_id and status <> 'DEVOLVIDO' returning * into v_p;
+    if found then
+      begin
+        perform public.notificar(
+          (select array_agg(id) from public.profiles where role = 'ADM'), 'Pagamento devolvido',
+          'Um Pix de R$ ' || replace(v_p.valor::text, '.', ',') || ' ('
+            || coalesce((select nome from public.profiles where id = v_p.user_id), 'conta excluída')
+            || ') foi devolvido. Confira a validade da assinatura.',
+          '/sistema/assinaturas', 'cobranca:' || p_id || ':devolvida');
+      exception when others then
+        raise warning 'Devolução % sem notificação: %', p_id, sqlerrm;
+      end;
+    end if;
+  else
+    raise exception 'Situação inválida.';
+  end if;
+end;
+$$;
+
+-- a seção 10 libera tudo para authenticated; estas são só da função cobranca-pix
+revoke execute on function
+  public.cobranca_abrir(uuid, text),
+  public.cobranca_gravar(uuid, text, text, text, timestamptz),
+  public.cobranca_confirmar(uuid, text, numeric, timestamptz),
+  public.cobranca_encerrar(uuid, text)
+from public, anon, authenticated;
+grant execute on function
+  public.cobranca_abrir(uuid, text),
+  public.cobranca_gravar(uuid, text, text, text, timestamptz),
+  public.cobranca_confirmar(uuid, text, numeric, timestamptz),
+  public.cobranca_encerrar(uuid, text)
 to service_role;
 
 

@@ -117,6 +117,45 @@ await db.exec('set role service_role'); await q('select segredo from push_config
 await db.exec('set role authenticated'); await q('select nuvem_contato_em, token_agente from catracas'); ok++
 await falha('senha da catraca', 'select senha from catracas'); await db.exec('reset role')
 
+// ---- cobrança da assinatura por Pix
+{
+  const hoje = (await q(`select (now() at time zone 'America/Sao_Paulo')::date::text d`))[0].d
+  const mais = async (d, i) => (await q('select ($1::date + $2::interval)::date::text d', [d, i]))[0].d
+  const valida = async () => (await q('select valida_ate::text v, status s from assinaturas where user_id=$1', [P.dono]))[0]
+  const recusa = async (n, trecho, s, p) => { let e = ''; try { await q(s, p) } catch (x) { e = x.message } conf('cobrança: ' + n, e.includes(trecho) || e, true) }
+  const abre = async (per = 'MENSAL', u = P.dono) => (await q('select cobranca_abrir($1,$2) j', [u, per]))[0].j
+  const grava = (id, mp) => q(`select cobranca_gravar($1,$2,'000201','aW1n', now()+interval '1 day')`, [id, mp])
+  const paga = async (id, mp, v = 79) => (await q('select cobranca_confirmar($1,$2,$3,now()) j', [id, mp, v]))[0].j
+  const pl = (await q(`select id from planos_sistema where nome='Inicial'`))[0].id
+  await q('delete from assinaturas where user_id=$1', [P.dono])
+  await recusa('sem assinatura', 'não tem uma assinatura', 'select cobranca_abrir($1,$2)', [P.dono, 'MENSAL'])
+  await q(`insert into assinaturas(user_id,plano_id,status) values($1,$2,'TESTE')`, [P.dono, pl])
+  await recusa('sem vencimento', 'não há nada a pagar', 'select cobranca_abrir($1,$2)', [P.dono, 'MENSAL'])
+  const v0 = await mais(hoje, '10 days'); await q('update assinaturas set valida_ate=$1 where user_id=$2', [v0, P.dono])
+  await recusa('período inválido', 'mensal ou anual', 'select cobranca_abrir($1,$2)', [P.dono, 'DIARIO'])
+  let c = await abre(); conf('valor vem do plano', [c.nova, c.valor, c.plano, c.email], [true, 79, 'Inicial', 'dono@x.x']); await grava(c.id, '111')
+  conf('reaproveita o Pix', [(await abre()).id === c.id, (await abre()).nova], [true, false]); conf('anual é outra', (await abre('ANUAL')).valor, 790)
+  await recusa('valor menor', 'menor que', 'select cobranca_confirmar($1,$2,$3,now())', [c.id, '111', 78.99])
+  await recusa('outro pagamento', 'não é o da cobrança', 'select cobranca_confirmar($1,$2,$3,now())', [c.id, '999', 79]); conf('recusado não renova', (await valida()).v, v0)
+  await novos(); const v1 = await mais(v0, '1 month'); conf('confirma', await paga(c.id, '111'), { ok: true, repetido: false, valida_ate: v1 })
+  conf('soma ao que faltava e ativa', await valida(), { v: v1, s: 'ATIVA' }); conf('aviso repetido', (await paga(c.id, '111')).repetido, true); conf('conta uma vez só', (await valida()).v, v1)
+  const av = await novos(); conf('avisa quem pagou', av.some(x => x.user_id === P.dono && x.titulo === 'Pagamento confirmado'), true); conf('avisa o ADM', av.filter(x => x.titulo === 'Assinatura paga').length, (await q(`select count(*)::int c from profiles where role='ADM'`))[0].c)
+  await q('update assinaturas set valida_ate=$1::date-40 where user_id=$2', [hoje, P.dono]); c = await abre('ANUAL'); await paga(c.id, '222', 790); conf('atrasado recomeça de hoje', (await valida()).v, await mais(hoje, '1 year'))
+  c = await abre(); await grava(c.id, '333'); await q('select cobranca_encerrar($1,$2)', [c.id, 'EXPIRADO']); const va = (await valida()).v; await paga(c.id, '333'); conf('pago depois de vencido também vale', (await valida()).v, await mais(va, '1 month'))
+  await q('select cobranca_encerrar($1,$2)', [c.id, 'EXPIRADO']); conf('pago não vira expirado', (await q('select status from assinatura_pagamentos where id=$1', [c.id]))[0].status, 'PAGO')
+  await q('select cobranca_encerrar($1,$2)', [c.id, 'DEVOLVIDO']); conf('devolvido', [(await q('select status from assinatura_pagamentos where id=$1', [c.id]))[0].status, (await paga(c.id, '333')).repetido], ['DEVOLVIDO', true])
+  c = await abre(); await q(`update assinaturas set status='SUSPENSA' where user_id=$1`, [P.dono]); await paga(c.id, '444'); conf('suspensa continua suspensa', (await valida()).s, 'SUSPENSA'); await recusa('suspensa', 'suspensa', 'select cobranca_abrir($1,$2)', [P.dono, 'MENSAL'])
+  await q('update assinaturas set status=$1, valida_ate=current_date, plano_id=null, max_academias=1, max_filiais=1 where user_id=$2', ['ATIVA', P.dono]); await recusa('sem plano', 'sem plano', 'select cobranca_abrir($1,$2)', [P.dono, 'MENSAL'])
+  // lembretes
+  await q('update assinaturas set plano_id=$1 where user_id=$2', [pl, P.dono]); await novos()
+  for (const [d, t] of [[7, 'vence em 7 dias'], [3, 'vence em 3 dias'], [0, 'vence hoje'], [-3, 'venceu em'], [5, null]]) { await q('update assinaturas set valida_ate=$1::date+$2::int where user_id=$3', [hoje, d, P.dono]); await q('select rotina_notificacoes()'); await q('select rotina_notificacoes()'); const r = (await novos()).filter(x => x.url === '/assinatura'); conf('lembrete ' + d, [r.length, t ? r[0]?.corpo.includes(t) : true], [t ? 1 : 0, true]) }
+  // quem vê e quem mexe
+  await db.exec('set role authenticated'); await como(P.dono); const minhas = await q('select user_id from assinatura_pagamentos'); conf('vê as próprias', [minhas.length > 0, minhas.every(x => x.user_id === P.dono)], [true, true])
+  await como(P.aluno); conf('não vê as dos outros', (await q('select 1 from assinatura_pagamentos')).length, 0); await como(P.dono)
+  for (const s of [`select cobranca_confirmar('${c.id}','1',999,now())`, `select cobranca_abrir('${P.dono}','MENSAL')`, `select cobranca_encerrar('${c.id}','ERRO')`, `select cobranca_gravar('${c.id}','1','','',now())`, `update assinatura_pagamentos set status='PAGO'`, 'delete from assinatura_pagamentos', `insert into assinatura_pagamentos(plano_nome,periodo,valor) values('x','MENSAL',1)`]) await falha('dono não pode: ' + s.slice(0, 45), s)
+  await como(); await db.exec('reset role'); await novos(); await pings()
+}
+
 // um erro na notificação nunca derruba o que a pessoa fez
 await db.exec('alter table notificacoes_fila rename to fila_quebrada'); await aviso({ titulo: 'Vai mesmo assim' }); conf('erro não bloqueia', (await q(`select count(*)::int c from avisos where titulo='Vai mesmo assim'`))[0].c, 1); await db.exec('alter table fila_quebrada rename to notificacoes_fila')
 // rodar o arquivo de novo, como acontece a cada atualização, não pode apagar nada

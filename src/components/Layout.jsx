@@ -43,6 +43,7 @@ import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import { EQUIPE, ETAPAS_TREINO, ROLE_INFO, quemPode } from '../lib/constants'
 import { Avatar, Badge, SelectMenu } from './ui'
+import AvisoAssinatura from './AvisoAssinatura'
 import Logo from './Logo'
 import AvisosPopup from './AvisosPopup'
 import PendenciasPopup from './PendenciasPopup'
@@ -226,6 +227,9 @@ const NAV = [
   // controle de acesso: catracas Control iD, configuradas por academia
   { to: '/catracas', label: 'Catracas', icon: DoorOpen, roles: ['ADM', 'MESTRE_ADM', 'MESTRE'], grupo: 'academia' },
 
+  // só para quem tem assinatura do GJITSU (o dono da academia), em qualquer papel
+  { to: '/assinatura', label: 'Minha assinatura', icon: CreditCard, roles: [], grupo: 'academia', assinante: true },
+
   { to: '/vitrine', label: 'Vitrine de academias', icon: Store, roles: null, grupo: 'comunidade' },
   {
     to: '/marketplace',
@@ -257,8 +261,8 @@ const NAV = [
 const NAV_MOBILE_EQUIPE = ['/', '/checkin', '/horarios', '/alunos', '/perfil']
 const NAV_MOBILE_ALUNO = ['/', '/checkin', '/cronometro', '/loja', '/perfil']
 
-function itensVisiveis(role, podeCriarAcademia) {
-  return NAV.filter((i) => !i.roles || i.roles.includes(role) || (i.criador && podeCriarAcademia)).map((i) => {
+function itensVisiveis(role, podeCriarAcademia, assinante) {
+  return NAV.filter((i) => !i.roles || i.roles.includes(role) || (i.criador && podeCriarAcademia) || (i.assinante && assinante)).map((i) => {
     if (!i.sub) return i
     // submenu de um item só não ajuda ninguém: repete o próprio pai
     const sub = i.sub.filter((s) => !s.roles || s.roles.includes(role))
@@ -311,7 +315,7 @@ export default function Layout() {
   const { profile, role, sair } = useAuth()
   // o papel mostrado é o da academia carregada: a mesma pessoa pode ser aluna
   // aqui e professora em outra
-  const { papel, podeCriarAcademia } = useAcademia()
+  const { papel, podeCriarAcademia, cotaAcademias } = useAcademia()
   const [aberto, setAberto] = useState(false)
   const [menuUsuario, setMenuUsuario] = useState(false)
   // submenus abertos ou fechados na setinha; sem escolha, só o da tela atual abre
@@ -351,7 +355,7 @@ export default function Layout() {
 
   // o menu segue o papel na academia carregada; sem nenhuma, o do perfil
   const papelAtual = papel ?? role
-  const itens = itensVisiveis(papelAtual, podeCriarAcademia)
+  const itens = itensVisiveis(papelAtual, podeCriarAcademia, Boolean(cotaAcademias?.assinante))
   const mobile = (EQUIPE.includes(papelAtual) ? NAV_MOBILE_EQUIPE : NAV_MOBILE_ALUNO)
     .map((to) => itens.find((i) => i.to === to))
     .filter(Boolean)
@@ -498,6 +502,7 @@ export default function Layout() {
           </button>
         </header>
 
+        <AvisoAssinatura />
         <Outlet />
       </div>
 

@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: 24
       - name: Testar
-        run: npm run funcao --prefix testes && npm run push --prefix testes
+        run: npm run funcao --prefix testes && npm run push --prefix testes && npm run cobranca --prefix testes
       - name: Publicar
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -38,7 +38,7 @@ jobs:
             echo "::warning::Função NÃO publicada: falta cadastrar o segredo SUPABASE_ACCESS_TOKEN."
             exit 0
           fi
-          # sem verificação de JWT: quem chama é o banco e a catraca, e a proteção é o segredo
-          npx --yes supabase@3.8.0 functions deploy enviar-notificacoes catraca-push \
+          # sem verificação de JWT: quem chama é o banco, a catraca e o Mercado Pago
+          npx --yes supabase@3.8.0 functions deploy enviar-notificacoes catraca-push cobranca-pix \
             --remote=spuyovrogqcuslgudhcy --no-verify-jwt --use-api --yes
           echo "::notice::Função publicada."

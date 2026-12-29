@@ -20,6 +20,7 @@ import Alunos from './pages/Alunos'
 import Usuarios from './pages/Usuarios'
 import UsuariosSistema from './pages/UsuariosSistema'
 import Assinaturas from './pages/Assinaturas'
+import MinhaAssinatura from './pages/MinhaAssinatura'
 import Convites from './pages/Convites'
 import Avisos from './pages/Avisos'
 import Loja from './pages/Loja'
@@ -310,6 +311,8 @@ export default function App() {
         ))}
         {/* o endereço antigo, de quando as três eram abas: links salvos continuam valendo */}
         <Route path="financeiro" element={<Navigate to="/mensalidades" replace />} />
+        {/* a assinatura de quem está logado: a RLS só devolve a própria */}
+        <Route path="assinatura" element={<MinhaAssinatura />} />
         <Route path="perfil" element={<Perfil />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
