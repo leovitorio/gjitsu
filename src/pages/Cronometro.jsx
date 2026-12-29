@@ -13,7 +13,7 @@ import {
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { LogoMark } from '../components/Logo'
-import { Alert, Badge, Button, Card, Input } from '../components/ui'
+import { Badge, Button, Card, Input } from '../components/ui'
 import { SOM_FIM, SOM_INICIO, useSons } from '../lib/sonsCronometro'
 import {
   DESCANSO,
@@ -132,8 +132,6 @@ export default function Cronometro() {
     return Math.max(0, (salvo.fim - Date.now()) / 1000)
   })
   const [pausado, setPausado] = useState(salvo?.pausado ?? false)
-  // página recarregada: o navegador só libera o áudio depois de um toque
-  const [somPreso, setSomPreso] = useState(false)
   const [flutuando, setFlutuando] = useState(false)
 
   const sons = useSons(som)
@@ -159,6 +157,7 @@ export default function Cronometro() {
   const congeladoRef = useRef(salvo?.congelado ?? 0)
   const faseRef = useRef(salvo?.fase ?? PARADO)
   const roundRef = useRef(salvo?.round ?? 1)
+  // página recarregada: o navegador só libera o áudio depois de um toque
   const somPresoRef = useRef(false)
   // a próxima transição veio do botão Pular, não do relógio
   const puloRef = useRef(false)
@@ -283,7 +282,6 @@ export default function Cronometro() {
     const religar = () => {
       soltar()
       somPresoRef.current = false
-      setSomPreso(false)
       sonsRef.current.despertar()
       sonsRef.current.cancelar()
       const f = faseRef.current
@@ -300,7 +298,6 @@ export default function Cronometro() {
       if (navigator.userActivation?.hasBeenActive) religar()
       else {
         somPresoRef.current = true
-        setSomPreso(true)
         window.addEventListener('click', religar, true)
         window.addEventListener('keydown', religar, true)
       }
@@ -646,12 +643,6 @@ export default function Cronometro() {
           display:none faria o navegador parar de pintar o vídeo. */}
       <canvas ref={canvasRef} width={520} height={270} className="crono-fonte" />
       <video ref={videoRef} muted playsInline className="crono-fonte" />
-
-      {somPreso && som && rodando && (
-        <Alert tom="info" icon={Volume2}>
-          O treino continuou contando. Toque em qualquer lugar para o som voltar.
-        </Alert>
-      )}
 
       {/* -------------------------- o palco ------------------------------- */}
       <Card className={`crono-palco${contando ? ' contando' : ''}`} style={{ '--fase': info.cor }}>
