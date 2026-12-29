@@ -108,11 +108,11 @@ const fixoVazio = () => ({
   ativo: true,
 })
 
-export default function Caixa({ academiaId, podeGerir }) {
+// `secao` vem do submenu: 'movimento', 'fixos' ou 'projecao'
+export default function Caixa({ academiaId, podeGerir, secao = 'movimento' }) {
   const { sucesso, erro: toastErro } = useToast()
   const confirmar = useConfirm()
 
-  const [secao, setSecao] = useState('movimento')
   const [mes, setMes] = useState(MES_ATUAL)
   const [filial, setFilial] = useState('')
   const [filiais, setFiliais] = useState([])
@@ -680,17 +680,6 @@ export default function Caixa({ academiaId, podeGerir }) {
           <option value="">Todas as unidades</option>
           {filiais.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
         </Select>
-        <div className="segmented" style={{ marginLeft: 'auto' }}>
-          {[
-            { v: 'movimento', l: 'Movimento' },
-            { v: 'fixos', l: 'Custos fixos' },
-            { v: 'projecao', l: 'Projeção' },
-          ].map((s) => (
-            <button key={s.v} className={secao === s.v ? 'active' : ''} onClick={() => setSecao(s.v)}>
-              {s.l}
-            </button>
-          ))}
-        </div>
       </div>
 
       <div className="grid grid-stats">

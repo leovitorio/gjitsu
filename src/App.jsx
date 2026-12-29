@@ -299,7 +299,8 @@ export default function App() {
         {['mensalidades', 'caixa', 'planos'].map((p) => (
           <Route
             key={p}
-            path={p}
+            // opcional na mesma rota: trocar de submenu mantém o mês e a unidade escolhidos
+            path={p === 'caixa' ? 'caixa/:secao?' : p}
             element={
               <Protegida roles={quemPode('verFinanceiro')}>
                 <Financeiro tela={p === 'mensalidades' ? 'controle' : p} />

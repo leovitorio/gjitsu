@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import {
   BadgeDollarSign,
   Check,
@@ -37,12 +38,16 @@ import {
   Textarea,
 } from '../components/ui'
 
+// o submenu do Caixa: /caixa, /caixa/custos-fixos e /caixa/projecao
+const SECAO_CAIXA = { 'custos-fixos': 'fixos', projecao: 'projecao' }
+
 /*
  * Uma tela por item do menu — `tela`: 'controle' (/mensalidades), 'caixa' ou
  * 'planos'. As três dividem os mesmos dados e as mesmas janelas.
  */
 export default function Financeiro({ tela = 'controle' }) {
   const { profile, role } = useAuth()
+  const { secao } = useParams()
   // permissões da academia carregada
   const { academiaId, academia, papel, pode } = useAcademia()
   const { sucesso, erro: toastErro } = useToast()
@@ -299,7 +304,11 @@ export default function Financeiro({ tela = 'controle' }) {
       ) : aba === 'controle' && !aluno ? (
         <ControleMensalidades academiaId={academiaId} diaCorte={diaCorte} />
       ) : aba === 'caixa' && !aluno ? (
-        <Caixa academiaId={academiaId} podeGerir={pode('gerenciarFinanceiro')} />
+        <Caixa
+          academiaId={academiaId}
+          podeGerir={pode('gerenciarFinanceiro')}
+          secao={SECAO_CAIXA[secao] ?? 'movimento'}
+        />
       ) : aba === 'mensalidades' ? (
         <Card>
           {/* só o aluno chega nesta aba, então a mensagem é sempre a dele */}

@@ -117,7 +117,19 @@ const NAV = [
   { to: '/experimentais', label: 'Aulas experimentais', icon: CalendarPlus, roles: EQUIPE, grupo: 'pessoas' },
 
   { to: '/mensalidades', label: 'Mensalidades', icon: DollarSign, roles: quemPode('verFinanceiro'), grupo: 'financeiro' },
-  { to: '/caixa', label: 'Caixa', icon: Wallet, roles: quemPode('verFinanceiro'), grupo: 'financeiro' },
+  {
+    to: '/caixa',
+    label: 'Caixa',
+    icon: Wallet,
+    roles: quemPode('verFinanceiro'),
+    grupo: 'financeiro',
+    // sempre abertos: no celular o menu fecha ao tocar, e recolhidos sumiriam
+    sub: [
+      { to: '/caixa', label: 'Movimento' },
+      { to: '/caixa/custos-fixos', label: 'Custos fixos' },
+      { to: '/caixa/projecao', label: 'Projeção' },
+    ],
+  },
   { to: '/planos', label: 'Planos', icon: BadgeDollarSign, roles: quemPode('verFinanceiro'), grupo: 'financeiro' },
 
   // todo integrante reserva; publicar e tratar pedidos é da direção, dentro da tela
@@ -228,7 +240,9 @@ export default function Layout() {
     .map((to) => itens.find((i) => i.to === to))
     .filter(Boolean)
   const secoes = GRUPOS.map((g) => ({ ...g, itens: itens.filter((i) => i.grupo === g.id) })).filter((g) => g.itens.length)
-  const tituloPagina = itens.find((i) => (i.fim ? i.to === location.pathname : location.pathname.startsWith(i.to)))?.label
+  const itemAtual = itens.find((i) => (i.fim ? i.to === location.pathname : location.pathname.startsWith(i.to)))
+  const subAtual = itemAtual?.sub?.find((s) => s.to === location.pathname)
+  const tituloPagina = subAtual ? `${itemAtual.label} · ${subAtual.label}` : itemAtual?.label
   const infoRole = ROLE_INFO[papelAtual] ?? {}
 
   return (
@@ -253,11 +267,22 @@ export default function Layout() {
                   {g.fora && <ArrowUpRight size={12} />}
                 </span>
               )}
-              {g.itens.map(({ to, label, icon: Icon, fim }) => (
-                <NavLink key={to} to={to} end={fim} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
-                  <Icon size={18} />
-                  {label}
-                </NavLink>
+              {g.itens.map(({ to, label, icon: Icon, fim, sub }) => (
+                <Fragment key={to}>
+                  <NavLink to={to} end={fim} className={({ isActive }) => `nav-item${sub ? ' nav-pai' : ''}${isActive ? ' active' : ''}`}>
+                    <Icon size={18} />
+                    {label}
+                  </NavLink>
+                  {sub && (
+                    <div className="nav-sub">
+                      {sub.map((s) => (
+                        <NavLink key={s.to} to={s.to} end className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+                          {s.label}
+                        </NavLink>
+                      ))}
+                    </div>
+                  )}
+                </Fragment>
               ))}
             </Fragment>
           ))}

@@ -234,6 +234,20 @@ h3 { font-size: 1.05rem; }
   background: var(--brand);
 }
 .nav-item svg { flex: none; }
+/* item com submenu: o destaque fica no filho aberto, não nos dois */
+.nav-item.nav-pai.active { background: none; }
+.nav-item.nav-pai.active:hover { background: var(--surface-2); }
+.nav-item.nav-pai.active::before { display: none; }
+.nav-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 19px;
+  padding-left: 9px;
+  border-left: 1px solid var(--line);
+}
+.nav-sub .nav-item { padding: 7px 11px; font-size: 0.85rem; }
+.nav-sub .nav-item.active::before { display: none; }
 .nav-badge {
   margin-left: auto;
   font-size: 0.68rem;
