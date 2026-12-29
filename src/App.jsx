@@ -296,14 +296,19 @@ export default function App() {
         <Route path="entrar/:token" element={<Entrar />} />
         {/* mesma regra da matriz (verFinanceiro); as mensalidades do próprio
             aluno aparecem no Painel dele */}
-        <Route
-          path="financeiro"
-          element={
-            <Protegida roles={quemPode('verFinanceiro')}>
-              <Financeiro />
-            </Protegida>
-          }
-        />
+        {['mensalidades', 'caixa', 'planos'].map((p) => (
+          <Route
+            key={p}
+            path={p}
+            element={
+              <Protegida roles={quemPode('verFinanceiro')}>
+                <Financeiro tela={p === 'mensalidades' ? 'controle' : p} />
+              </Protegida>
+            }
+          />
+        ))}
+        {/* o endereço antigo, de quando as três eram abas: links salvos continuam valendo */}
+        <Route path="financeiro" element={<Navigate to="/mensalidades" replace />} />
         <Route path="perfil" element={<Perfil />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

@@ -37,7 +37,11 @@ import {
   Textarea,
 } from '../components/ui'
 
-export default function Financeiro() {
+/*
+ * Uma tela por item do menu — `tela`: 'controle' (/mensalidades), 'caixa' ou
+ * 'planos'. As três dividem os mesmos dados e as mesmas janelas.
+ */
+export default function Financeiro({ tela = 'controle' }) {
   const { profile, role } = useAuth()
   // permissões da academia carregada
   const { academiaId, academia, papel, pode } = useAcademia()
@@ -47,8 +51,8 @@ export default function Financeiro() {
   // o papel da ACADEMIA, não o global: um professor promovido pela direção
   // continua com `profiles.role` = ALUNO, e veria a tela no modo aluno
   const aluno = (papel ?? role) === 'ALUNO'
-  // a direção abre direto no controle: é o que ela consulta todo dia
-  const [aba, setAba] = useState(aluno ? 'mensalidades' : 'controle')
+  // o Controle e o Caixa não são exibidos ao aluno: ele vê as próprias cobranças
+  const aba = aluno && tela !== 'planos' ? 'mensalidades' : tela
   const [carregando, setCarregando] = useState(true)
   // dia de corte da academia (academias.dia_vencimento)
   const [diaCorte, setDiaCorte] = useState(10)
@@ -130,13 +134,6 @@ export default function Financeiro() {
   }, [academiaId, profile?.id, toastErro])
 
   useEffect(() => { carregar() }, [carregar])
-
-  // trocou de academia e o papel mudou: cada lado tem aba que o outro não tem
-  useEffect(() => {
-    if (aluno && aba === 'controle') setAba('mensalidades')
-    // 'mensalidades' virou aba só do aluno — a direção acompanha pelo controle
-    else if (!aluno && aba === 'mensalidades') setAba('controle')
-  }, [aluno, aba])
 
   async function salvarCorte() {
     const dia = Number(modalCorte.dia)
@@ -230,30 +227,21 @@ export default function Financeiro() {
     carregar()
   }
 
-  /*
-   * A direção acompanha tudo pelo Controle de mensalidades — a tabela solta de
-   * mensalidades e a de contratos saíram da tela. O aluno continua com as
-   * próprias cobranças, porque o Controle não é exibido para ele.
-   */
-  const abas = aluno
-    ? [{ valor: 'mensalidades', label: 'Minhas mensalidades' }, { valor: 'planos', label: 'Planos' }]
-    : [
-        { valor: 'controle', label: 'Controle de mensalidades' },
-        { valor: 'caixa', label: 'Caixa' },
-        { valor: 'planos', label: 'Planos' },
-      ]
-
   return (
     <div className="page">
       <div className="page-head">
-        {pode('gerenciarFinanceiro') && academiaId && (
+        {pode('gerenciarFinanceiro') && academiaId && aba !== 'caixa' && (
           <div className="page-actions">
-            <Button icon={Settings2} onClick={() => setModalCorte({ dia: diaCorte, aplicar: false })}>
-              Vencimento: dia {diaCorte}
-            </Button>
-            <Button variant="primary" icon={Plus} onClick={() => setModalPlano({ nome: '', descricao: '', valor: '', periodicidade: 'MENSAL', aulas_semana: '', status: 'ATIVO' })}>
-              Novo plano
-            </Button>
+            {aba === 'controle' && (
+              <Button icon={Settings2} onClick={() => setModalCorte({ dia: diaCorte, aplicar: false })}>
+                Vencimento: dia {diaCorte}
+              </Button>
+            )}
+            {aba === 'planos' && (
+              <Button variant="primary" icon={Plus} onClick={() => setModalPlano({ nome: '', descricao: '', valor: '', periodicidade: 'MENSAL', aulas_semana: '', status: 'ATIVO' })}>
+                Novo plano
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -298,23 +286,13 @@ export default function Financeiro() {
 
       {academiaId && (
       <>
-      {!aluno && (
+      {aba === 'controle' && (
         <div className="grid grid-stats">
           <Stat label="Recebido no mês" value={moeda(resumo.recebido)} icon={TrendingUp} tom="ok" foot={competencia(hojeISO())} />
           <Stat label="Previsto no mês" value={moeda(resumo.previsto)} icon={BadgeDollarSign} tom="accent" foot="Soma das competências do mês" />
           <Stat label="Em atraso" value={moeda(resumo.atrasadoValor)} icon={TriangleAlert} tom={resumo.atrasadas ? 'danger' : 'ok'} foot={`${numero(resumo.atrasadas)} cobrança(s)`} />
         </div>
       )}
-
-      <div className="row">
-        <div className="segmented">
-          {abas.map((a) => (
-            <button key={a.valor} className={aba === a.valor ? 'active' : ''} onClick={() => setAba(a.valor)}>
-              {a.label}
-            </button>
-          ))}
-        </div>
-      </div>
 
       {carregando ? (
         <Loading texto="Carregando financeiro…" />

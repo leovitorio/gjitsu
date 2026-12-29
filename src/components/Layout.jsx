@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   ArrowUpRight,
   Award,
+  BadgeDollarSign,
   Bell,
   BookOpen,
   Building2,
@@ -35,6 +36,7 @@ import {
   Timer,
   User,
   Users,
+  Wallet,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
@@ -55,6 +57,7 @@ const GRUPOS = [
   { id: 'inicio' },
   { id: 'aulas', label: 'Aulas' },
   { id: 'pessoas', label: 'Pessoas' },
+  { id: 'financeiro', label: 'Financeiro' },
   { id: 'academia', label: 'Academia' },
   // essas páginas ficam fora do Layout (ocupam a tela inteira): o rótulo avisa
   { id: 'comunidade', label: 'Comunidade', fora: true },
@@ -113,7 +116,10 @@ const NAV = [
   // os pedidos da vitrine: quem ainda vai virar aluno
   { to: '/experimentais', label: 'Aulas experimentais', icon: CalendarPlus, roles: EQUIPE, grupo: 'pessoas' },
 
-  { to: '/financeiro', label: 'Financeiro', icon: DollarSign, roles: quemPode('verFinanceiro'), grupo: 'academia' },
+  { to: '/mensalidades', label: 'Mensalidades', icon: DollarSign, roles: quemPode('verFinanceiro'), grupo: 'financeiro' },
+  { to: '/caixa', label: 'Caixa', icon: Wallet, roles: quemPode('verFinanceiro'), grupo: 'financeiro' },
+  { to: '/planos', label: 'Planos', icon: BadgeDollarSign, roles: quemPode('verFinanceiro'), grupo: 'financeiro' },
+
   // todo integrante reserva; publicar e tratar pedidos é da direção, dentro da tela
   { to: '/loja', label: 'Loja', icon: ShoppingBag, roles: null, grupo: 'academia' },
   { to: '/avisos', label: 'Avisos', icon: Megaphone, roles: quemPode('publicarAviso'), grupo: 'academia' },
