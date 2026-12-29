@@ -15,3 +15,4 @@ agente-pompeia/
 catraca-controlid-config.txt
 # função temporária com código secreto no arquivo
 supabase/functions/catraca-push-teste/
+supabase/.temp/
