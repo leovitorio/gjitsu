@@ -1,0 +1,59 @@
+# Aplica o sql/schema.sql no Supabase quando ele muda na main.
+#
+# Primeiro o arquivo roda num banco de teste; só se tudo passar ele vai para o
+# banco de verdade, numa transação só: um erro no meio desfaz tudo.
+#
+# Segredo necessário (Settings > Secrets and variables > Actions):
+#   SUPABASE_DB_URL  endereço do "Session pooler", com a senha do banco
+name: Atualizar banco
+
+on:
+  push:
+    branches: [main]
+    paths: [sql/schema.sql, .github/workflows/banco.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: banco
+  cancel-in-progress: false
+
+jobs:
+  testar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix testes --ignore-scripts
+      - run: npm run banco --prefix testes
+
+  aplicar:
+    needs: testar
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Aplicar o schema
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::warning::Banco NÃO atualizado: falta cadastrar o segredo SUPABASE_DB_URL."
+            exit 0
+          fi
+          # O registro desta execução é PÚBLICO: nada de resultado de consulta
+          # nem do detalhe dos erros, que traria dados das pessoas.
+          # lock_timeout: se o app estiver usando uma tabela, desiste em vez de
+          # deixar todo mundo esperando.
+          psql "$SUPABASE_DB_URL" --no-psqlrc --quiet --single-transaction \
+            -v ON_ERROR_STOP=1 -v VERBOSITY=terse -v SHOW_CONTEXT=never \
+            -c "set local client_min_messages = error" \
+            -c "set local lock_timeout = '20s'" \
+            -f sql/schema.sql > /dev/null
+          echo "::notice::Banco atualizado."

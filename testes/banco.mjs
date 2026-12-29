@@ -1,0 +1,128 @@
+/*
+ * Roda o schema.sql num banco de teste e confere quem recebe cada notificação,
+ * as permissões e que rodar o arquivo de novo não apaga nada.
+ * É a trava do workflow "Atualizar banco": se falhar, o banco real não é tocado.
+ */
+import { banco } from './base.mjs'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+const ORIG = new URL('../sql/schema.sql', import.meta.url)
+const tmp = path.join(os.tmpdir(), 'gjitsu-schema-teste.sql')
+// o relógio do teste pode cair fora das 8h-21h: abre a janela só na cópia
+fs.writeFileSync(tmp, fs.readFileSync(ORIG, 'utf8').replace('between 8 and 20', 'between 0 and 23'))
+const db = await banco(tmp)
+let ok = 0, ruim = 0
+const conf = (nome, a, b) => { const x = JSON.stringify(a), y = JSON.stringify(b); x === y ? ok++ : (ruim++, console.log('FALHOU', nome, '\n  veio', x, '\n  era ', y)) }
+const q = async (s, p) => (await db.query(s, p)).rows
+const como = (id) => q(`select set_config('app.uid', $1, false)`, [id ?? ''])
+const P = {}
+const pessoa = async (n) => {
+  const id = (await q(`insert into auth.users(email, raw_user_meta_data) values ($1, jsonb_build_object('nome',$2::text)) returning id`, [n + '@x.x', n + ' Silva']))[0].id
+  await q(`insert into profiles(id,nome,email) values ($1,$2,$3) on conflict (id) do update set nome=excluded.nome`, [id, n + ' Silva', n + '@x.x'])
+  P[n] = id; return id
+}
+for (const n of ['adm','dono','mestre','prof','prof2','aluno','aluno2','pai','filho','outro','semapp']) await pessoa(n)
+const nome = (id) => Object.keys(P).find(k => P[k] === id)
+await db.exec(`alter table profiles disable trigger user`)
+await q(`update profiles set responsavel_id=$1 where id=$2`, [P.pai, P.filho])
+await db.exec(`alter table academias disable trigger user; alter table filiais disable trigger user; alter table academia_membros disable trigger user; alter table membros disable trigger user; alter table mensalidades disable trigger user`)
+const ac = (await q(`insert into academias(nome,slug,dono_id) values('GB','gb',$1) returning id`, [P.dono]).catch(() => q(`insert into academias(nome,dono_id) values('GB',$1) returning id`, [P.dono])))[0].id
+const ac2 = (await q(`insert into academias(nome,slug,dono_id) values('Outra','outra',$1) returning id`, [P.outro]).catch(() => q(`insert into academias(nome,dono_id) values('Outra',$1) returning id`, [P.outro])))[0].id
+const [f1, f2] = [ (await q(`insert into filiais(academia_id,nome) values($1,'U1') returning id`,[ac]))[0].id, (await q(`insert into filiais(academia_id,nome) values($1,'U2') returning id`,[ac]))[0].id ]
+const m = (u, r, f, a = ac) => q(`insert into academia_membros(academia_id,user_id,role,filial_id) values($1,$2,$3,$4) on conflict (academia_id,user_id) do update set role=excluded.role, filial_id=excluded.filial_id, status='ATIVO'`, [a, P[u], r, f])
+await m('dono','MESTRE_ADM',null); await m('mestre','MESTRE',f1); await m('prof','PROFESSOR',f1); await m('prof2','PROFESSOR',f2)
+await m('aluno','ALUNO',f1); await m('aluno2','ALUNO',f2); await m('filho','ALUNO',f1); await m('semapp','ALUNO',f1); await m('outro','ALUNO',null,ac2)
+
+const k1 = 'B'.padEnd(87, 'a'), k2 = 'c'.repeat(22)
+const insc = async (n, ep = `https://fcm.googleapis.com/fcm/send/${n}`) => { await como(P[n]); await q(`select salvar_inscricao_push($1,$2,$3,'Android')`, [ep, k1, k2]); await como() }
+for (const n of Object.keys(P)) if (n !== 'semapp') await insc(n)
+const novos = async () => { const r = await q(`select user_id, titulo, corpo, url from notificacoes_fila order by created_at`); await q('delete from notificacoes_fila'); return r }
+const quem = (r) => r.map(x => nome(x.user_id)).sort()
+const pings = async () => { const n = (await q('select count(*)::int c from net.pedidos'))[0].c; await q('delete from net.pedidos'); return n }
+await novos(); await pings()
+
+// avisos
+const aviso = (extra = {}) => { const o = { academia_id: ac, titulo: 'Feriado', mensagem: 'Sem aula', autor_id: P.mestre, ...extra }; const k = Object.keys(o); return q(`insert into avisos(${k}) values(${k.map((_, i) => '$' + (i + 1))}) returning id`, Object.values(o)) }
+let id = (await aviso())[0].id
+let r = await novos(); conf('aviso todos', quem(r), ['aluno','aluno2','dono','filho','pai','prof','prof2']); conf('aviso texto', r[0].corpo, 'GB: Sem aula'); conf('um ping só', await pings(), 1)
+await aviso({ destino: 'ALUNOS' }); conf('aviso alunos', quem(await novos()), ['aluno','aluno2','filho','pai'])
+await aviso({ destino: 'EQUIPE' }); conf('aviso equipe', quem(await novos()), ['dono','prof','prof2'])
+await aviso({ filial_id: f2 }); conf('aviso unidade', quem(await novos()), ['aluno2','prof2'])
+await aviso({ ativo: false }).then(async x => { conf('inativo', await novos(), []); await q('update avisos set ativo=true where id=$1', [x[0].id]); conf('reativado', (await novos()).length, 7) })
+const prog = (await aviso({ publicado_em: new Date(Date.now() + 864e5).toISOString() }))[0].id
+conf('programado espera', await novos(), [])
+await q(`update avisos set publicado_em=now()-interval '1 hour' where id<>$1`, [prog]); await q(`delete from avisos where id<>$1`, [prog]); await novos()
+await db.exec('alter table avisos disable trigger trg_notificar'); await q(`update avisos set publicado_em=now()-interval '2 hours' where id=$1`, [prog]); await db.exec('alter table avisos enable trigger trg_notificar')
+await pings(); await q('select rotina_notificacoes()'); conf('programado: um ping', await pings(), 1); conf('programado saiu', (await q('select count(*)::int c from notificacoes_fila'))[0].c, 7)
+await q('select rotina_notificacoes()'); conf('não repete', (await novos()).length, 7)
+await pings(); await q('select rotina_notificacoes()'); await novos(); await pings()
+await q('delete from avisos')
+const hoje = (await q(`select (now() at time zone 'America/Sao_Paulo')::date::text d`))[0].d, dia = +hoje.slice(8)
+await db.exec('alter table avisos disable trigger trg_notificar')
+await aviso({ recorrente: true, dia_inicio: dia, dia_fim: dia, titulo: 'Rec' }); await aviso({ recorrente: true, dia_inicio: dia > 1 ? dia - 1 : 1, dia_fim: dia > 1 ? dia : 5, titulo: 'Rec2' })
+await db.exec('alter table avisos enable trigger trg_notificar')
+await q('select rotina_notificacoes()'); r = await novos(); conf('recorrente só no 1º dia', [...new Set(r.map(x => x.titulo))], dia > 1 ? ['Rec'] : ['Rec','Rec2'])
+await q('delete from avisos')
+
+// pessoais
+await como(P.prof)
+await q(`insert into feedbacks(academia_id,aluno_id,autor_id,mensagem) values($1,$2,$3,'segredo do aluno')`, [ac, P.filho, P.prof]); r = await novos()
+conf('feedback', quem(r), ['filho','pai']); conf('feedback sem conteúdo', r.some(x => x.corpo.includes('segredo')), false); conf('nome do dependente', r.find(x => nome(x.user_id) === 'pai').corpo.startsWith('filho: '), true)
+await db.exec('alter table graduacoes disable trigger user; alter table graduacoes enable trigger trg_notificar')
+await q(`insert into graduacoes(aluno_id,academia_id,faixa,concedida_por) values($1,$2,'AZUL',$3)`, [P.aluno, ac, P.prof]); conf('graduação', quem(await novos()), ['aluno'])
+await q(`insert into graduacoes(aluno_id,academia_id,faixa,concedida_por) values($1,$2,'AZUL',$1)`, [P.aluno2, ac]); conf('declarada', await novos(), [])
+await q(`insert into graduacoes(aluno_id,academia_id,faixa,concedida_por,data) values($1,$2,'BRANCA',$3,'2020-01-01')`, [P.aluno2, ac, P.prof]); conf('histórico antigo', await novos(), [])
+await como(P.outro)
+await db.exec('alter table solicitacoes disable trigger user; alter table solicitacoes enable trigger trg_notificar')
+const so = (await q(`insert into solicitacoes(academia_id,filial_id,user_id) values($1,$2,$3) returning id`, [ac, f1, P.outro]))[0].id; r = await novos()
+conf('solicitação', quem(r), ['dono','mestre']); conf('texto solicitação', r[0].corpo, 'outro Silva quer entrar em GB.')
+await como(P.mestre); await q(`update solicitacoes set status='APROVADA' where id=$1`, [so]); r = await novos(); conf('aprovada', [quem(r), r[0].titulo], [['outro'], 'Entrada aprovada'])
+await como()
+await db.exec('alter table aulas_experimentais disable trigger user; alter table aulas_experimentais enable trigger trg_notificar')
+await q(`insert into aulas_experimentais(academia_id,filial_id,data,hora_inicio,nome,telefone,consentimento_em) values($1,$2,'2027-01-05','19:30','Bia','11',now())`, [ac, f1]); r = await novos()
+conf('experimental', quem(r), ['dono','mestre','prof']); conf('texto exp', r[0].corpo, 'Bia marcou para 05/01 às 19:30 em GB.')
+await como(P.aluno); await db.exec('alter table pedidos_loja disable trigger user; alter table pedidos_loja enable trigger trg_notificar')
+const pe = (await q(`insert into pedidos_loja(academia_id,user_id,produto_nome,preco_unitario) values($1,$2,'Kimono',300) returning id`, [ac, P.aluno]))[0].id; conf('pedido', quem(await novos()), ['dono','mestre'])
+await como(P.mestre); await q(`update pedidos_loja set pago=true where id=$1`, [pe]); conf('pago não avisa', await novos(), [])
+await q(`update pedidos_loja set status='CONFIRMADO' where id=$1`, [pe]); r = await novos(); conf('confirmado', [quem(r), r[0].titulo], [['aluno'], 'Pedido confirmado']); await como()
+
+// mensalidades
+const mens = (u, d, st = 'PENDENTE', susp = false) => q(`insert into mensalidades(aluno_id,filial_id,competencia,valor,vencimento,status,suspensa) values($1,$2,date_trunc('month',$3::date)::date,150,$3::date,$4,$5)`, [P[u], f1, d, st, susp])
+const menos = (n) => new Date(Date.parse(hoje) - n * 864e5).toISOString().slice(0, 10)
+await mens('filho', hoje); await mens('aluno', menos(3), 'ATRASADA'); await mens('aluno2', menos(1)); await mens('prof', hoje, 'PAGA'); await mens('prof2', hoje, 'PENDENTE', true)
+await pings(); await q('select rotina_notificacoes()'); r = await novos()
+conf('mensalidade', r.map(x => nome(x.user_id) + '|' + x.titulo).sort(), ['aluno|Mensalidade em aberto','filho|Mensalidade vence hoje','pai|Mensalidade vence hoje']); conf('sem valor', r.some(x => x.corpo.includes('150')), false); conf('mensalidades num ping só', await pings(), 1)
+await q('delete from mensalidades')
+
+// fila, retentativa e permissões
+await como(P.aluno); conf('teste', (await q('select testar_notificacao() t'))[0].t, true); await q('select testar_notificacao()'); await como()
+let l = await q('select * from pegar_notificacoes(10)'); conf('lote', [l.length, l[0].endpoint], [1, 'https://fcm.googleapis.com/fcm/send/aluno']); conf('lote vazio', (await q('select * from pegar_notificacoes(10)')).length, 0)
+for (const n of [1, 1, 0]) { await q('select devolver_notificacoes($1)', [[l[0].id]]); conf('retentativa', (await q('select * from pegar_notificacoes(10)')).length, n) }
+await pings(); await q(`update notificacoes_fila set enviada_em=null, tentativas=1, created_at=now()-interval '5 minutes'`); await q('select rotina_notificacoes()'); conf('rotina repete', await pings(), 1); await novos()
+await insc('aluno2', 'https://fcm.googleapis.com/fcm/send/aluno'); conf('aparelho troca de dono', (await q(`select user_id from push_inscricoes where endpoint like '%/aluno'`)).map(x => nome(x.user_id)), ['aluno2'])
+const falha = async (nome_, s, p) => { let e = false; try { await q(s, p) } catch { e = true } conf(nome_, e, true) }
+await como(P.aluno)
+for (const ep of ['http://fcm.googleapis.com/x','https://evil.com/fcm.googleapis.com/','https://evilgoogleapis.com/x','https://10.0.0.1/','https://a@evil.com/'])
+  await falha('endpoint ' + ep, 'select salvar_inscricao_push($1,$2,$3)', [ep, k1, k2])
+for (const ep of ['https://web.push.apple.com/Qx','https://updates.push.services.mozilla.com/wpush/v2/x','https://wns2-bn1p.notify.windows.com/w/?token=x']) { await q('select salvar_inscricao_push($1,$2,$3)', [ep, k1, k2]); ok++ }
+for (const papel of ['authenticated','anon']) { await db.exec(`set role ${papel}`)
+  for (const s of ['select * from push_config','select * from push_inscricoes','select * from notificacoes_fila','select * from pegar_notificacoes(1)','select disparar_notificacoes()','select rotina_notificacoes()',`select notificar(array[]::uuid[],'a','b','c','d')`,`select notificar_aviso(gen_random_uuid())`]) await falha(papel + ' ' + s, s)
+  if (papel === 'authenticated') { await q('select testar_notificacao()'); ok++ } else await falha('anon testar', 'select testar_notificacao()')
+  await db.exec('reset role') }
+await db.exec('set role service_role'); await q('select segredo from push_config'); await q('select * from pegar_notificacoes(1)'); ok += 2; await db.exec('reset role'); await como()
+
+// um erro na notificação nunca derruba o que a pessoa fez
+await db.exec('alter table notificacoes_fila rename to fila_quebrada'); await aviso({ titulo: 'Vai mesmo assim' }); conf('erro não bloqueia', (await q(`select count(*)::int c from avisos where titulo='Vai mesmo assim'`))[0].c, 1); await db.exec('alter table fila_quebrada rename to notificacoes_fila')
+// rodar o arquivo de novo, como acontece a cada atualização, não pode apagar nada
+const contar = async () => { const o = {}; for (const { t } of await q(`select tablename t from pg_tables where schemaname='public' order by 1`)) o[t] = (await q(`select count(*)::int c from public."${t}"`))[0].c; return o }
+const segredo = async () => (await q('select segredo from push_config'))[0].segredo
+const antes = await contar(), seg = await segredo()
+await db.exec(fs.readFileSync(tmp, 'utf8'))
+const depois = await contar()
+for (const k of Object.keys(antes)) conf('linhas de ' + k, (depois[k] ?? -1) >= antes[k], true)
+conf('mantém o segredo', await segredo(), seg)
+conf('havia o que conferir', Object.values(antes).filter(Boolean).length > 10, true)
+
+console.log(`banco: ${ok} ok, ${ruim} falhas`)
+process.exit(ruim ? 1 : 0)
