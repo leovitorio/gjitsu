@@ -1,0 +1,4 @@
+# SPA: toda rota volta para o index.html (o React Router resolve).
+# Duplica a regra do netlify.toml de propósito: o Vite copia este arquivo para
+# dist/, e assim ela vale também no deploy manual (arrastar a pasta dist).
+/*  /index.html  200

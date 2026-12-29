@@ -1,0 +1,35 @@
+# Publicação no Netlify.
+#
+# O app é uma SPA: todas as rotas (/entrar/<token>, /vitrine/<slug>, /alunos…)
+# existem só no React Router. Sem o redirect abaixo, abrir um link de convite
+# direto — ou dar F5 em qualquer tela que não seja a inicial — cai no 404 do
+# Netlify, porque não existe arquivo com aquele caminho.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  # os pacotes do Supabase instalados exigem Node 22+
+  NODE_VERSION = "22"
+
+# status 200 = reescrita, não redirecionamento: a URL continua /entrar/<token>
+# e o React Router lê o token dela. Arquivos que existem de verdade (assets,
+# favicon, logo) são servidos antes desta regra.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# os arquivos de build têm hash no nome: podem ficar em cache para sempre
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# o index.html não: senão o navegador continua abrindo a versão anterior
+# depois de um deploy
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache"

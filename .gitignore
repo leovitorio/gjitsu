@@ -1,0 +1,17 @@
+node_modules
+dist
+dist-ssr
+*.local
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# segredos e dados locais da catraca — nunca publicar
+**/config.json
+**/config.*.json
+!agente/config.example.json
+agente-pompeia/
+catraca-controlid-config.txt
+# função temporária com código secreto no arquivo
+supabase/functions/catraca-push-teste/

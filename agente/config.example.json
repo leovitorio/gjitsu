@@ -1,0 +1,13 @@
+{
+  "supabaseUrl": "https://spuyovrogqcuslgudhcy.supabase.co",
+  "serviceKey": "COLE_AQUI_A_SERVICE_ROLE_KEY",
+  "academiaId": "COLE_AQUI_O_ID_DA_ACADEMIA",
+  "catraca": {
+    "ip": "192.168.0.129",
+    "login": "admin",
+    "senha": "admin",
+    "sentido": "clockwise"
+  },
+  "enviarFoto": true,
+  "intervaloSegundos": 60
+}

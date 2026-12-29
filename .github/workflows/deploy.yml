@@ -1,0 +1,46 @@
+# Publica o site no GitHub Pages a cada envio para a branch main.
+name: Publicar site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      # Valores públicos: já vão dentro do site. NUNCA colocar aqui a service_role.
+      VITE_SUPABASE_URL: https://spuyovrogqcuslgudhcy.supabase.co
+      VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNwdXlvdnJvZ3FjdXNsZ3VkaGN5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg2MTA0MzksImV4cCI6MjEwNDE4NjQzOX0.0jVWhVnRo0gLff2AgOazyxNkT3pcqjPDxTOlKW9LXOs
+      # Endereço dos links de convite. Cadastrar em Settings > Variables > Actions.
+      VITE_APP_URL: ${{ vars.VITE_APP_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # O Pages não tem a regra de SPA do Netlify: ele entrega o 404.html para
+      # /alunos, /entrar/<token> etc., e o React Router abre a tela certa.
+      - run: cp dist/index.html dist/404.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deploy
+        uses: actions/deploy-pages@v4

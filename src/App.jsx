@@ -1,0 +1,312 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { useAuth } from './lib/auth'
+import Layout from './components/Layout'
+import Auth from './pages/Auth'
+import Dashboard from './pages/Dashboard'
+import Academias from './pages/Academias'
+import Filiais from './pages/Filiais'
+import Horarios from './pages/Horarios'
+import Calendario from './pages/Calendario'
+import Graduacao from './pages/Graduacao'
+import Tecnicas from './pages/Tecnicas'
+import Catracas from './pages/Catracas'
+import Planejamento from './pages/Planejamento'
+import CheckIn from './pages/CheckIn'
+import CheckinClass from './pages/CheckinClass'
+import Presencas from './pages/Presencas'
+import Experimentais from './pages/Experimentais'
+import Cronometro from './pages/Cronometro'
+import Alunos from './pages/Alunos'
+import Usuarios from './pages/Usuarios'
+import UsuariosSistema from './pages/UsuariosSistema'
+import Assinaturas from './pages/Assinaturas'
+import Convites from './pages/Convites'
+import Avisos from './pages/Avisos'
+import Loja from './pages/Loja'
+import Marketplace from './pages/Marketplace'
+import TreinoLivre from './pages/TreinoLivre'
+import Entrar from './pages/Entrar'
+import Mapa from './pages/Mapa'
+import Vitrine from './pages/Vitrine'
+import Landing from './pages/Landing'
+import Financeiro from './pages/Financeiro'
+import Perfil from './pages/Perfil'
+import Privacidade from './pages/Privacidade'
+import { Empty, Loading } from './components/ui'
+import { LogoMark } from './components/Logo'
+import { ShieldOff } from 'lucide-react'
+import { useAcademia } from './lib/academia'
+import { EQUIPE, ROLE_INFO, quemPode } from './lib/constants'
+
+function Splash() {
+  return (
+    <div className="splash">
+      <LogoMark size={64} />
+      <span className="spinner" />
+      <span className="small dim">Carregando o GJITSU…</span>
+    </div>
+  )
+}
+
+/**
+ * Bloqueia rotas por perfil.
+ *
+ * O papel que vale é o da ACADEMIA carregada — o mesmo que monta o menu.
+ * Antes a rota olhava o papel global do perfil e o menu o da academia, e os
+ * dois discordavam: quem a direção promoveu a professor (a promoção vive no
+ * vínculo, não no perfil) via "Alunos" no menu e dava de cara com "acesso
+ * restrito" ao clicar.
+ */
+function Protegida({ roles, criador = false, children }) {
+  const { role } = useAuth()
+  const { papel, carregando, podeCriarAcademia } = useAcademia()
+  const papelAtual = papel ?? role
+
+  // enquanto as academias carregam o papel ainda não é conhecido: negar agora
+  // piscaria "acesso restrito" para quem tem acesso
+  if (carregando) return <div className="page"><Loading altura={320} /></div>
+
+  // `criador`: quem pode criar academia entra mesmo sem o papel na carregada
+  // (o Mestre ADM que ainda é aluno na academia em que treina)
+  if (roles && !roles.includes(papelAtual) && !(criador && podeCriarAcademia)) {
+    return (
+      <div className="page">
+        <div className="card">
+          <Empty icon={ShieldOff} title="Acesso restrito">
+            Seu perfil ({ROLE_INFO[papelAtual]?.label ?? papelAtual}) não tem permissão para
+            abrir esta área.
+          </Empty>
+        </div>
+      </div>
+    )
+  }
+  return children
+}
+
+export default function App() {
+  const { autenticado, carregando } = useAuth()
+
+  if (carregando) return <Splash />
+
+  // Área pública: apresentação, mapa e login.
+  // O link de convite (/entrar/:token) cai no login e, ao autenticar, a mesma
+  // URL passa a resolver na página de solicitação — sem perder o convite.
+  if (!autenticado) {
+    return (
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/mapa" element={<Mapa />} />
+        <Route path="/vitrine" element={<Vitrine />} />
+        <Route path="/vitrine/:slug" element={<Vitrine />} />
+        <Route path="/marketplace" element={<Marketplace />} />
+        <Route path="/treino-livre" element={<TreinoLivre />} />
+        {/*
+          O cronômetro é PÚBLICO: é uma ferramenta de tatame que não lê nem
+          escreve nada do banco — rounds, descanso e som saem todos da
+          configuração guardada no próprio aparelho. Exigir conta para usar um
+          cronômetro seria cobrar cadastro por nada.
+          Logado, ele continua dentro do Layout (com o menu); aqui, sozinho.
+        */}
+        <Route path="/cronometro" element={<Cronometro />} />
+        {/* a política precisa ser legível ANTES do aceite: o link do cadastro
+            aponta para cá, e quem não tem conta tem de conseguir abrir */}
+        <Route path="/privacidade" element={<Privacidade />} />
+        <Route path="/login" element={<Auth />} />
+        <Route path="/entrar/:token" element={<Auth />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    )
+  }
+
+  return (
+    <Routes>
+      {/* fora do Layout: ocupam a tela inteira */}
+      <Route path="/mapa" element={<Mapa />} />
+      {/* a vitrine é pública: a mesma página para quem está logado ou não */}
+      <Route path="/vitrine" element={<Vitrine />} />
+      <Route path="/vitrine/:slug" element={<Vitrine />} />
+      {/* o marketplace também é público: logado, ganha "Anunciar" e "Meus anúncios" */}
+      <Route path="/marketplace" element={<Marketplace />} />
+      {/* o treino livre também: a direção e o professor ganham "Publicar" (a RLS repete) */}
+      <Route path="/treino-livre" element={<TreinoLivre />} />
+      <Route path="/privacidade" element={<Privacidade />} />
+      <Route path="/sobre" element={<Landing />} />
+      <Route path="/login" element={<Navigate to="/" replace />} />
+
+      <Route element={<Layout />}>
+        <Route index element={<Dashboard />} />
+        <Route
+          path="academias"
+          element={
+            <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE']} criador>
+              <Academias />
+            </Protegida>
+          }
+        />
+        <Route
+          path="filiais"
+          element={
+            <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR', 'INSTRUTOR']}>
+              <Filiais />
+            </Protegida>
+          }
+        />
+        {/* gestão: o aluno vê a grade da unidade dele no Painel */}
+        <Route
+          path="horarios"
+          element={
+            <Protegida roles={EQUIPE}>
+              <Horarios />
+            </Protegida>
+          }
+        />
+        <Route path="turmas" element={<Navigate to="/horarios" replace />} />
+        {/* a semana com o planejamento de cada treino: leitura para todos,
+            inclusive o aluno — é a aula dele (a RLS de planos já libera) */}
+        <Route path="calendario" element={<Calendario />} />
+        {/* matriz de graduação e progresso: da equipe (o aluno vê o próprio
+            progresso no Painel; a função do banco repete a regra) */}
+        <Route
+          path="graduacao"
+          element={
+            <Protegida roles={EQUIPE}>
+              <Graduacao />
+            </Protegida>
+          }
+        />
+        {/* o acervo é ferramenta de quem dá aula (inclusive o instrutor, que
+            planeja); para o aluno, o conteúdo chega pelo planejamento */}
+        <Route
+          path="tecnicas"
+          element={
+            <Protegida roles={EQUIPE}>
+              <Tecnicas />
+            </Protegida>
+          }
+        />
+        <Route
+          path="planejamento"
+          element={
+            <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR', 'INSTRUTOR']}>
+              <Planejamento />
+            </Protegida>
+          }
+        />
+        <Route path="checkin" element={<CheckIn />} />
+        {/* a aula DADA, para ser paga: quem dá aula registra, o Mestre ADM
+            aprova (a função do banco repete a regra) */}
+        <Route
+          path="checkin-class"
+          element={
+            <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR']}>
+              <CheckinClass />
+            </Protegida>
+          }
+        />
+        <Route path="chamada" element={<Navigate to="/checkin" replace />} />
+        {/* ferramenta de tatame: serve ao professor e a quem treina sozinho */}
+        <Route path="cronometro" element={<Cronometro />} />
+        {/* a loja é de todo integrante; as abas de gestão aparecem só para a
+            direção (gerenciarLoja), e a RLS repete a regra */}
+        <Route path="loja" element={<Loja />} />
+        {/* conferência do que os alunos marcaram. O instrutor acompanha; quem
+            aprova e exclui é professor para cima (a RLS é que garante) */}
+        <Route
+          path="presencas"
+          element={
+            <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR', 'INSTRUTOR']}>
+              <Presencas />
+            </Protegida>
+          }
+        />
+        {/* os pedidos que chegam pela vitrine: dado de contato de quem ainda
+            não é aluno, então é da equipe (a RLS repete a regra) */}
+        <Route
+          path="experimentais"
+          element={
+            <Protegida roles={EQUIPE}>
+              <Experimentais />
+            </Protegida>
+          }
+        />
+        <Route
+          path="alunos"
+          element={
+            <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR', 'INSTRUTOR']}>
+              <Alunos />
+            </Protegida>
+          }
+        />
+        <Route
+          path="usuarios"
+          element={
+            <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR']}>
+              <Usuarios />
+            </Protegida>
+          }
+        />
+        {/* visão global do gestor do sistema — a única tela fora do recorte
+            por academia, por isso exclusiva do ADM */}
+        <Route
+          path="sistema/usuarios"
+          element={
+            <Protegida roles={['ADM']}>
+              <UsuariosSistema />
+            </Protegida>
+          }
+        />
+        {/* planos e assinaturas: quem cria academias e unidades, e quantas.
+            Exclusiva do ADM (a RLS de assinaturas repete a regra) */}
+        <Route
+          path="sistema/assinaturas"
+          element={
+            <Protegida roles={['ADM']}>
+              <Assinaturas />
+            </Protegida>
+          }
+        />
+        {/* controle de acesso (catracas): configuração da academia, da direção */}
+        <Route
+          path="catracas"
+          element={
+            <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE']}>
+              <Catracas />
+            </Protegida>
+          }
+        />
+        <Route
+          path="convites"
+          element={
+            <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR']}>
+              <Convites />
+            </Protegida>
+          }
+        />
+        {/* avisos em pop-up com confirmação de leitura: publicar é da direção
+            (a policy repete a regra) */}
+        <Route
+          path="avisos"
+          element={
+            <Protegida roles={quemPode('publicarAviso')}>
+              <Avisos />
+            </Protegida>
+          }
+        />
+        {/* link público de convite — precisa estar logado, mas é aberto a qualquer perfil */}
+        <Route path="entrar/:token" element={<Entrar />} />
+        {/* mesma regra da matriz (verFinanceiro); as mensalidades do próprio
+            aluno aparecem no Painel dele */}
+        <Route
+          path="financeiro"
+          element={
+            <Protegida roles={quemPode('verFinanceiro')}>
+              <Financeiro />
+            </Protegida>
+          }
+        />
+        <Route path="perfil" element={<Perfil />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  )
+}
