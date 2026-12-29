@@ -42,10 +42,25 @@ async function buscarChave() {
 const emBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 const emTexto = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
-function nomeDoAparelho() {
+/*
+ * No Android, também como o app está aberto: é isso que decide se a notificação
+ * sai com o ícone do GJITSU ou do navegador. "Atalho" abre sem a barra do
+ * navegador, mas não é um aplicativo para o Android, e sai com o ícone dele.
+ */
+async function comoAbriu() {
+  if (!instalado()) return 'navegador'
+  const apps = await Promise.race([
+    navigator.getInstalledRelatedApps?.().catch(() => null),
+    new Promise((r) => setTimeout(r, 2000, null)),
+  ])
+  if (!apps) return 'tela inicial'
+  return apps.length ? 'app instalado' : 'atalho'
+}
+
+async function nomeDoAparelho() {
   const ua = navigator.userAgent
   if (ehIOS()) return 'iPhone/iPad'
-  if (/android/i.test(ua)) return 'Android'
+  if (/android/i.test(ua)) return `Android · ${await comoAbriu()}`
   return /windows/i.test(ua) ? 'Windows' : /mac/i.test(ua) ? 'Mac' : 'Computador'
 }
 
@@ -63,10 +78,11 @@ async function inscrever(userId) {
     ins = null
   }
   const criar = () => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: emBytes(publica) })
+  const aparelho = await nomeDoAparelho()
   const salvar = async () => {
     const { keys } = ins.toJSON()
     const { data, error } = await supabase.rpc('salvar_inscricao_push', {
-      p_endpoint: ins.endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth, p_aparelho: nomeDoAparelho(),
+      p_endpoint: ins.endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth, p_aparelho: aparelho,
     })
     if (error) throw error
     return data
