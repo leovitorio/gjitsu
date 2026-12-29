@@ -40,7 +40,7 @@ import AgendarExperimental from '../components/AgendarExperimental'
 // centro aproximado do Brasil, para o primeiro enquadramento
 const CENTRO_BR = [-14.235, -51.925]
 
-const LOGO_APP = '/logo-mark.png'
+const LOGO_APP = `${import.meta.env.BASE_URL}logo-mark.png`
 
 // distância máxima a partir da minha localização. '' = sem limite.
 const RAIOS = [

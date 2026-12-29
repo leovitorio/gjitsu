@@ -22,7 +22,7 @@ export function LogoMark({ size = 40, className = '', alt = 'GJITSU', radius = 0
 
   return (
     <img
-      src="/logo-mark.png"
+      src={`${import.meta.env.BASE_URL}logo-mark.png`}
       alt={alt}
       width={size}
       height={size}

@@ -14,7 +14,7 @@ document.documentElement.dataset.theme = localStorage.getItem('gjiu.tema') || 'd
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <BrowserRouter>
+    <BrowserRouter basename={import.meta.env.BASE_URL}>
       <ToastProvider>
         <ConfirmProvider>
           <AuthProvider>

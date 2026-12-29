@@ -34,11 +34,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # base_path: '/gjitsu' sem domínio próprio, vazio com domínio próprio
+      - id: pages
+        uses: actions/configure-pages@v5
       - run: npm run build
+        env:
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}/
       # O Pages não tem a regra de SPA do Netlify: ele entrega o 404.html para
       # /alunos, /entrar/<token> etc., e o React Router abre a tela certa.
       - run: cp dist/index.html dist/404.html
-      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

@@ -7,7 +7,7 @@
  * público do app vem do .env (VITE_APP_URL) quando existir; sem ele, cai no
  * endereço atual e a tela avisa se esse endereço for local.
  */
-const BASE = (import.meta.env.VITE_APP_URL || window.location.origin).replace(/\/+$/, '')
+const BASE = (import.meta.env.VITE_APP_URL || window.location.origin + import.meta.env.BASE_URL).replace(/\/+$/, '')
 
 export const linkConvite = (token) => `${BASE}/entrar/${token}`
 
