@@ -1,26 +1,32 @@
 import { useMemo, useState } from 'react'
-import { BadgeDollarSign, RefreshCw, Trash2 } from 'lucide-react'
+import { Ban, BadgeDollarSign, QrCode, RefreshCw, Trash2 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import { competencia, data as fmtData, dataHora, hojeISO, moeda, numero } from '../lib/format'
-import { FORMA, PERIODO, mesDe, situacaoPagamento, verificarPix } from '../lib/assinatura'
+import { FORMA, buscarPix, cancelarPix, emAberto, mesDe, nomeCobranca, situacaoPagamento, verificarPix } from '../lib/assinatura'
+import PixModal from './PixModal'
 import { Badge, Button, Card, CardHead, Empty, SelectMenu, TableWrap } from './ui'
 
 const FILTROS = [
   { value: '', label: 'Todas as situações' },
   { value: 'PAGO', label: 'Pagos' },
   { value: 'PENDENTE', label: 'Aguardando' },
+  { value: 'CANCELADO', label: 'Cancelados' },
   { value: 'DEVOLVIDO', label: 'Devolvidos' },
 ]
 
+const quemPaga = (p) => p.pessoa?.nome ?? p.pagador_nome ?? (p.periodo === 'AVULSO' ? 'Sem nome' : 'Conta excluída')
+
 /** Tudo o que entrou (ou foi cobrado) pela assinatura, mês a mês — visão do ADM. */
-export default function PagamentosAssinaturas({ pagamentos, aoMudar }) {
+export default function PagamentosAssinaturas({ pagamentos, assinaturas, aoMudar }) {
   const { sucesso, erro: toastErro } = useToast()
   const confirmar = useConfirm()
   const [filtro, setFiltro] = useState('')
   const [mes, setMes] = useState(() => hojeISO().slice(0, 7))
   const [conferindo, setConferindo] = useState(false)
+  const [pix, setPix] = useState(null) // { pix, para }
+  const [ocupado, setOcupado] = useState(null)
 
   const quando = (p) => p.pago_em ?? p.created_at
   const meses = useMemo(
@@ -44,10 +50,45 @@ export default function PagamentosAssinaturas({ pagamentos, aoMudar }) {
     aoMudar()
   }
 
+  async function verPix(p) {
+    setOcupado(p.id)
+    try {
+      setPix({
+        pix: await buscarPix(p.id),
+        para: { nome: p.pessoa?.nome ?? p.pagador_nome, telefone: assinaturas.find((a) => a.user_id === p.user_id)?.telefone },
+      })
+    } catch (e) {
+      toastErro(traduzErro(e))
+    }
+    setOcupado(null)
+  }
+
+  async function cancelar(p) {
+    const ok = await confirmar({
+      titulo: 'Cancelar esta cobrança?',
+      item: `${quemPaga(p)} · ${moeda(p.valor)}`,
+      mensagem: 'O Pix deixa de valer: quem tentar pagar vai receber erro no banco.',
+      confirmar: 'Cancelar cobrança',
+      cancelar: 'Voltar',
+      icone: Ban,
+    })
+    if (!ok) return
+    setOcupado(p.id)
+    try {
+      const { status } = await cancelarPix(p.id)
+      if (status === 'CANCELADO') sucesso('Cobrança cancelada.')
+      else toastErro(status === 'PAGO' ? 'Este Pix já tinha sido pago: o pagamento foi confirmado.' : 'Esta cobrança já não estava pendente.')
+    } catch (e) {
+      toastErro(e.message)
+    }
+    setOcupado(null)
+    aoMudar()
+  }
+
   async function excluir(p) {
     const ok = await confirmar({
       titulo: 'Excluir este registro?',
-      item: `${p.pessoa?.nome ?? 'Conta excluída'} · ${moeda(p.valor)}`,
+      item: `${quemPaga(p)} · ${moeda(p.valor)}`,
       mensagem: 'O pagamento sai da lista e a validade da assinatura volta ao que era antes dele.',
       tom: 'danger',
       confirmar: 'Excluir',
@@ -60,6 +101,7 @@ export default function PagamentosAssinaturas({ pagamentos, aoMudar }) {
   }
 
   return (
+    <>
     <Card>
       <CardHead title={`Recebido: ${moeda(total)}`} subtitle={`${numero(pagos.length)} pagamento(s) ${mes ? `em ${competencia(`${mes}-01`)}` : 'no total'}`}>
         <div className="row-tight" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -76,17 +118,17 @@ export default function PagamentosAssinaturas({ pagamentos, aoMudar }) {
       ) : (
         <TableWrap>
           <table className="table">
-            <thead><tr><th>Cliente</th><th>Plano</th><th>Valor</th><th>Data</th><th>Situação</th><th className="actions">Ações</th></tr></thead>
+            <thead><tr><th>Cliente</th><th>Referente a</th><th>Valor</th><th>Data</th><th>Situação</th><th className="actions">Ações</th></tr></thead>
             <tbody>
               {visiveis.map((p) => {
                 const s = situacaoPagamento(p)
                 return (
                   <tr key={p.id}>
                     <td data-label="Cliente">
-                      <div className="truncate">{p.pessoa?.nome ?? 'Conta excluída'}</div>
+                      <div className="truncate">{quemPaga(p)}</div>
                       <div className="small dim truncate">{p.pessoa?.email}</div>
                     </td>
-                    <td data-label="Plano">{p.plano_nome} · {PERIODO[p.periodo].toLowerCase()}</td>
+                    <td data-label="Referente a">{nomeCobranca(p)}{p.periodo === 'AVULSO' && <div className="small dim">Avulso</div>}</td>
                     <td data-label="Valor">{moeda(p.valor)}<div className="small dim">{FORMA[p.forma]}</div></td>
                     <td data-label="Data">{p.forma === 'MERCADO_PAGO' ? dataHora(quando(p)) : fmtData(p.pago_em)}</td>
                     <td data-label="Situação">
@@ -94,8 +136,17 @@ export default function PagamentosAssinaturas({ pagamentos, aoMudar }) {
                       {p.status === 'PAGO' && p.valida_ate && <div className="small dim">vale até {fmtData(p.valida_ate)}</div>}
                     </td>
                     <td data-label="Ações" className="actions">
-                      {p.forma === 'MERCADO_PAGO' ? <span className="dim">—</span> : (
-                        <div className="row-tight" style={{ justifyContent: 'flex-end' }}><button type="button" className="icon-btn" aria-label="Excluir registro" title="Excluir registro" onClick={() => excluir(p)}><Trash2 size={15} /></button></div>
+                      {p.forma === 'MERCADO_PAGO' && !emAberto(p) ? <span className="dim">—</span> : (
+                        <div className="row-tight" style={{ gap: 4, justifyContent: 'flex-end' }}>
+                          {p.forma !== 'MERCADO_PAGO' ? (
+                            <button type="button" className="icon-btn" aria-label="Excluir registro" title="Excluir registro" onClick={() => excluir(p)}><Trash2 size={15} /></button>
+                          ) : (
+                            <>
+                              <Button size="sm" icon={QrCode} disabled={ocupado === p.id} onClick={() => verPix(p)}>Ver Pix</Button>
+                              <button type="button" className="icon-btn" aria-label="Cancelar cobrança" title="Cancelar cobrança" disabled={ocupado === p.id} onClick={() => cancelar(p)}><Ban size={15} /></button>
+                            </>
+                          )}
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -106,5 +157,7 @@ export default function PagamentosAssinaturas({ pagamentos, aoMudar }) {
         </TableWrap>
       )}
     </Card>
+    <PixModal pix={pix?.pix ?? null} enviarPara={pix?.para} onClose={() => setPix(null)} aoPagar={aoMudar} />
+    </>
   )
 }

@@ -10,6 +10,10 @@ async function chamar(rota, corpo) {
 }
 
 export const gerarPix = (periodo) => chamar('gerar', { periodo })
+/** Cobrança à parte, do ADM: { valor, descricao, dias, user_id | nome, email }. */
+export const gerarAvulso = (dados) => chamar('avulso', dados)
+/** O ADM desiste de uma cobrança pendente → { status } (PAGO, se caiu antes). */
+export const cancelarPix = (id) => chamar('cancelar', { id })
 /** Pergunta ao Mercado Pago como está a cobrança → { status, valida_ate }. */
 export const verificarPix = (id) => chamar('verificar', { id })
 
@@ -38,14 +42,40 @@ export const FORMAS_MANUAIS = Object.entries(FORMA).filter(([v]) => v !== 'MERCA
 
 export const PERIODO = { MENSAL: 'Mensal', ANUAL: 'Anual' }
 
+/** Do que é a cobrança: a descrição da avulsa ou o plano e o período. */
+export const nomeCobranca = (p) =>
+  p.periodo === 'AVULSO' ? p.descricao : `Plano ${p.plano_nome ?? p.plano} · ${PERIODO[p.periodo].toLowerCase()}`
+
+/** Por quantos dias o Pix avulso pode valer (a função cobranca-pix confere). */
+export const VALIDADES_AVULSO = [
+  { value: '1', label: '1 dia' },
+  { value: '3', label: '3 dias' },
+  { value: '7', label: '7 dias' },
+  { value: '15', label: '15 dias' },
+]
+
+/** '1.250,50' → 1250.5 */
+export const valorDigitado = (v) => Number(String(v).replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'))
+
 export const SITUACAO_PAGAMENTO = {
   PENDENTE: { label: 'Aguardando', tom: 'warn' },
   PAGO: { label: 'Pago', tom: 'ok' },
   EXPIRADO: { label: 'Expirado', tom: undefined },
+  CANCELADO: { label: 'Cancelado', tom: undefined },
   ERRO: { label: 'Não gerado', tom: undefined },
   DEVOLVIDO: { label: 'Devolvido', tom: 'danger' },
 }
 
 /** Pix que ninguém pagou a tempo: o Mercado Pago pode demorar a avisar. */
-export const situacaoPagamento = (p) =>
-  SITUACAO_PAGAMENTO[p.status === 'PENDENTE' && p.expira_em && Date.parse(p.expira_em) < Date.now() ? 'EXPIRADO' : p.status]
+const venceu = (p) => Boolean(p.expira_em) && Date.parse(p.expira_em) < Date.now()
+export const situacaoPagamento = (p) => SITUACAO_PAGAMENTO[p.status === 'PENDENTE' && venceu(p) ? 'EXPIRADO' : p.status]
+/** Tem Pix e ele ainda pode ser pago. */
+export const emAberto = (p) => p.status === 'PENDENTE' && Boolean(p.mp_id) && !venceu(p)
+
+/** O Pix de uma cobrança já criada, para mostrar de novo. */
+export async function buscarPix(id) {
+  const { data, error } = await supabase.from('assinatura_pagamentos')
+    .select('id,plano_nome,periodo,descricao,valor,copia_cola,qr_base64,expira_em').eq('id', id).single()
+  if (error) throw error
+  return data
+}

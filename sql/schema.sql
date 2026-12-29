@@ -12857,6 +12857,17 @@ alter table public.assinatura_pagamentos drop constraint if exists assinatura_pa
 alter table public.assinatura_pagamentos add  constraint assinatura_pagamentos_forma_check
   check (forma in ('MERCADO_PAGO','PIX','DINHEIRO','TRANSFERENCIA','CARTAO','OUTRO'));
 
+-- AVULSO = cobrança à parte, criada pelo ADM: tem descrição e não mexe na
+-- validade. Pode ser de um assinante (user_id) ou de qualquer pessoa.
+alter table public.assinatura_pagamentos add column if not exists descricao    text;
+alter table public.assinatura_pagamentos add column if not exists pagador_nome text;
+alter table public.assinatura_pagamentos drop constraint if exists assinatura_pagamentos_periodo_check;
+alter table public.assinatura_pagamentos add  constraint assinatura_pagamentos_periodo_check
+  check (periodo in ('MENSAL','ANUAL','AVULSO'));
+alter table public.assinatura_pagamentos drop constraint if exists assinatura_pagamentos_status_check;
+alter table public.assinatura_pagamentos add  constraint assinatura_pagamentos_status_check
+  check (status in ('PENDENTE','PAGO','EXPIRADO','CANCELADO','ERRO','DEVOLVIDO'));
+
 comment on table  public.assinatura_pagamentos is 'Pagamentos da assinatura do GJITSU: o Pix gerado no app (escrito pela função cobranca-pix) e os registrados pelo ADM.';
 comment on column public.assinatura_pagamentos.validade_anterior is 'A validade antes deste pagamento: é para onde ela volta se um registro manual for excluído.';
 comment on column public.assinatura_pagamentos.mp_id is 'Número do pagamento no Mercado Pago.';
@@ -12929,7 +12940,7 @@ begin
 
   if not found then
     if (select count(*) from public.assinatura_pagamentos
-         where user_id = p_user and created_at > now() - interval '1 hour') >= 10 then
+         where user_id = p_user and periodo <> 'AVULSO' and created_at > now() - interval '1 hour') >= 10 then
       raise exception 'Muitas cobranças em pouco tempo. Tente de novo mais tarde.';
     end if;
     insert into public.assinatura_pagamentos (user_id, plano_id, plano_nome, periodo, valor)
@@ -12946,18 +12957,78 @@ begin
 end;
 $$;
 
--- O que o Mercado Pago devolveu ao criar o Pix.
+-- ---------------------------------------------------------------------------
+-- Cobrança avulsa: valor e descrição livres, só do ADM. p_adm é quem pediu — a
+-- função cobranca-pix conferiu o login dele, e o papel é conferido aqui.
+-- ---------------------------------------------------------------------------
+create or replace function public.cobranca_abrir_avulsa(
+  p_adm uuid, p_user uuid, p_nome text, p_valor numeric, p_descricao text
+)
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_p     public.assinatura_pagamentos%rowtype;
+  v_nome  text := nullif(btrim(p_nome), '');
+  v_email text;
+  v_desc  text := btrim(coalesce(p_descricao, ''));
+begin
+  if not exists (select 1 from public.profiles where id = p_adm and role = 'ADM') then
+    raise exception 'Só o administrador do sistema gera cobranças avulsas.';
+  end if;
+  if p_valor is null or round(p_valor, 2) <= 0 then
+    raise exception 'Informe o valor da cobrança.';
+  end if;
+  if char_length(v_desc) < 3 or char_length(v_desc) > 120 then
+    raise exception 'Descreva a cobrança (de 3 a 120 letras).';
+  end if;
+  if p_user is not null then
+    select nome, email into v_nome, v_email from public.profiles where id = p_user;
+    if not found then
+      raise exception 'Cliente não encontrado.';
+    end if;
+  end if;
+
+  insert into public.assinatura_pagamentos
+    (user_id, plano_nome, periodo, valor, descricao, pagador_nome, registrado_por)
+  values (p_user, 'Avulso', 'AVULSO', round(p_valor, 2), v_desc, v_nome, p_adm)
+  returning * into v_p;
+
+  return json_build_object('nova', true, 'id', v_p.id, 'periodo', 'AVULSO', 'valor', v_p.valor,
+    'descricao', v_p.descricao, 'nome', v_nome, 'email', v_email);
+end;
+$$;
+
+-- O que o Mercado Pago devolveu ao criar o Pix. O assinante é avisado da
+-- cobrança avulsa; da mensalidade não, porque foi ele mesmo quem gerou.
 create or replace function public.cobranca_gravar(
   p_id uuid, p_mp_id text, p_copia_cola text, p_qr_base64 text, p_expira_em timestamptz
 )
 returns void
-language sql
+language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_p public.assinatura_pagamentos%rowtype;
+begin
   update public.assinatura_pagamentos
      set mp_id = p_mp_id, copia_cola = p_copia_cola, qr_base64 = p_qr_base64, expira_em = p_expira_em
-   where id = p_id and status = 'PENDENTE';
+   where id = p_id and status = 'PENDENTE'
+  returning * into v_p;
+
+  if v_p.periodo = 'AVULSO' and v_p.user_id is not null then
+    begin
+      perform public.notificar(array[v_p.user_id], 'Nova cobrança do GJITSU',
+        v_p.descricao || ': R$ ' || replace(v_p.valor::text, '.', ',') || '. Pague com Pix em Minha assinatura.',
+        '/assinatura', 'cobranca:' || p_id || ':nova');
+    exception when others then
+      raise warning 'Cobrança % sem notificação: %', p_id, sqlerrm;
+    end;
+  end if;
+end;
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -13034,8 +13105,13 @@ begin
     raise exception 'valor pago (%) menor que o da cobrança (%)', p_valor, v_p.valor;
   end if;
 
-  select * into v_r from public.assinatura_renovar(v_p.user_id, v_p.periodo,
-    (coalesce(p_pago_em, now()) at time zone 'America/Sao_Paulo')::date, false);
+  -- a avulsa é dinheiro à parte: não compra tempo de assinatura
+  if v_p.periodo = 'AVULSO' then
+    select null::date as anterior, null::date as de, null::date as ate into v_r;
+  else
+    select * into v_r from public.assinatura_renovar(v_p.user_id, v_p.periodo,
+      (coalesce(p_pago_em, now()) at time zone 'America/Sao_Paulo')::date, false);
+  end if;
 
   update public.assinatura_pagamentos
      set status = 'PAGO', mp_id = p_mp_id, pago_em = coalesce(p_pago_em, now()),
@@ -13045,16 +13121,21 @@ begin
   -- avisar é cortesia: um erro aqui não pode desfazer o pagamento
   begin
     select nome into v_nome from public.profiles where id = v_p.user_id;
-    if v_r.ate is not null then
+    if v_p.periodo = 'AVULSO' and v_p.user_id is not null then
+      perform public.notificar(array[v_p.user_id], 'Pagamento confirmado',
+        'Recebemos R$ ' || replace(v_p.valor::text, '.', ',') || ' (' || v_p.descricao || ').',
+        '/assinatura', 'cobranca:' || p_id || ':paga');
+    elsif v_r.ate is not null then
       perform public.notificar(array[v_p.user_id], 'Pagamento confirmado',
         'Sua assinatura do GJITSU vale até ' || to_char(v_r.ate, 'DD/MM/YYYY') || '.',
         '/assinatura', 'cobranca:' || p_id || ':paga');
     end if;
     perform public.notificar(
-      (select array_agg(id) from public.profiles where role = 'ADM'), 'Assinatura paga',
-      coalesce(v_nome, 'Conta excluída') || ' pagou R$ ' || replace(v_p.valor::text, '.', ',')
-        || ' (' || v_p.plano_nome || ', ' || lower(v_p.periodo) || ').'
-        || case when v_r.ate is null then ' A validade não mudou: confira a assinatura.' else '' end,
+      (select array_agg(id) from public.profiles where role = 'ADM'),
+      case when v_p.periodo = 'AVULSO' then 'Pix avulso recebido' else 'Assinatura paga' end,
+      coalesce(v_nome, v_p.pagador_nome, 'Alguém') || ' pagou R$ ' || replace(v_p.valor::text, '.', ',')
+        || ' (' || coalesce(v_p.descricao, v_p.plano_nome || ', ' || lower(v_p.periodo)) || ').'
+        || case when v_r.ate is null and v_p.periodo <> 'AVULSO' then ' A validade não mudou: confira a assinatura.' else '' end,
       '/sistema/assinaturas', 'cobranca:' || p_id || ':recebida');
   exception when others then
     raise warning 'Pagamento % sem notificação: %', p_id, sqlerrm;
@@ -13065,7 +13146,7 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
--- A cobrança acabou sem pagamento (EXPIRADO, ERRO) ou o dinheiro voltou
+-- A cobrança acabou sem pagamento (EXPIRADO, CANCELADO, ERRO) ou o dinheiro voltou
 -- (DEVOLVIDO). Devolução não mexe na validade sozinha: o ADM é avisado e decide.
 -- ---------------------------------------------------------------------------
 create or replace function public.cobranca_encerrar(p_id uuid, p_status text)
@@ -13077,7 +13158,7 @@ as $$
 declare
   v_p public.assinatura_pagamentos%rowtype;
 begin
-  if p_status in ('EXPIRADO','ERRO') then
+  if p_status in ('EXPIRADO','CANCELADO','ERRO') then
     update public.assinatura_pagamentos set status = p_status where id = p_id and status = 'PENDENTE';
   elsif p_status = 'DEVOLVIDO' then
     update public.assinatura_pagamentos set status = 'DEVOLVIDO'
@@ -13087,8 +13168,8 @@ begin
         perform public.notificar(
           (select array_agg(id) from public.profiles where role = 'ADM'), 'Pagamento devolvido',
           'Um Pix de R$ ' || replace(v_p.valor::text, '.', ',') || ' ('
-            || coalesce((select nome from public.profiles where id = v_p.user_id), 'conta excluída')
-            || ') foi devolvido. Confira a validade da assinatura.',
+            || coalesce((select nome from public.profiles where id = v_p.user_id), v_p.pagador_nome, 'conta excluída')
+            || ') foi devolvido.' || case when v_p.periodo = 'AVULSO' then '' else ' Confira a validade da assinatura.' end,
           '/sistema/assinaturas', 'cobranca:' || p_id || ':devolvida');
       exception when others then
         raise warning 'Devolução % sem notificação: %', p_id, sqlerrm;
@@ -13206,12 +13287,14 @@ revoke execute on function public.assinatura_renovar(uuid, text, date, boolean) 
 -- a seção 10 libera tudo para authenticated; estas são só da função cobranca-pix
 revoke execute on function
   public.cobranca_abrir(uuid, text),
+  public.cobranca_abrir_avulsa(uuid, uuid, text, numeric, text),
   public.cobranca_gravar(uuid, text, text, text, timestamptz),
   public.cobranca_confirmar(uuid, text, numeric, timestamptz),
   public.cobranca_encerrar(uuid, text)
 from public, anon, authenticated;
 grant execute on function
   public.cobranca_abrir(uuid, text),
+  public.cobranca_abrir_avulsa(uuid, uuid, text, numeric, text),
   public.cobranca_gravar(uuid, text, text, text, timestamptz),
   public.cobranca_confirmar(uuid, text, numeric, timestamptz),
   public.cobranca_encerrar(uuid, text)

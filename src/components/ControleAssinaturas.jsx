@@ -3,7 +3,7 @@ import { BadgeDollarSign, CalendarClock, CreditCard, MessageCircle, Pencil, Plus
 import { supabase, traduzErro } from '../lib/supabase'
 import { useToast } from '../lib/toast'
 import { data as fmtData, hojeISO, linkWhatsapp, moeda, numero, primeiroNome } from '../lib/format'
-import { AVISAR_COM, FORMAS_MANUAIS, PERIODO, diasParaVencer, mesDe } from '../lib/assinatura'
+import { AVISAR_COM, FORMAS_MANUAIS, PERIODO, diasParaVencer, mesDe, valorDigitado } from '../lib/assinatura'
 import { Alert, Avatar, Badge, Button, Card, Empty, Input, Modal, Select, SelectMenu, Stat, TableWrap } from './ui'
 
 /*
@@ -47,7 +47,8 @@ export default function ControleAssinaturas({ assinaturas, pagamentos, aoCriar, 
 
   const linhas = useMemo(() => {
     const ultimo = new Map()
-    for (const p of pagamentos) if (p.status === 'PAGO' && !ultimo.has(p.user_id)) ultimo.set(p.user_id, p)
+    // o avulso é dinheiro à parte: não conta como mensalidade paga
+    for (const p of pagamentos) if (p.status === 'PAGO' && p.periodo !== 'AVULSO' && !ultimo.has(p.user_id)) ultimo.set(p.user_id, p)
     return assinaturas
       .map((a) => {
         const pago = ultimo.get(a.user_id)
@@ -95,7 +96,7 @@ export default function ControleAssinaturas({ assinaturas, pagamentos, aoCriar, 
 
   async function registrar(e) {
     e?.preventDefault()
-    const valor = Number(String(baixa.valor).replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'))
+    const valor = valorDigitado(baixa.valor)
     if (!(valor > 0)) return toastErro('Informe o valor pago.')
     setSalvando(true)
     const { data, error } = await supabase.rpc('registrar_pagamento_assinatura', {

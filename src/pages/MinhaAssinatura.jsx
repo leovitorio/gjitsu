@@ -1,21 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Building2, CheckCircle2, Copy, CreditCard, MapPin, QrCode } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Building2, CreditCard, MapPin, QrCode } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import { useToast } from '../lib/toast'
 import { data as fmtData, dataHora, moeda, numero } from '../lib/format'
-import { PERIODO, diasParaVencer, gerarPix, situacaoPagamento, verificarPix } from '../lib/assinatura'
-import { Alert, Badge, Button, Card, CardHead, Empty, Loading, Modal, TableWrap } from '../components/ui'
+import { PERIODO, buscarPix, diasParaVencer, emAberto, gerarPix, nomeCobranca, situacaoPagamento, verificarPix } from '../lib/assinatura'
+import PixModal from '../components/PixModal'
+import { Alert, Badge, Button, Card, CardHead, Empty, Loading, TableWrap } from '../components/ui'
 
 /*
  * A assinatura do GJITSU vista por quem paga: o dono da academia.
  *
  * Ele escolhe mensal ou anual e recebe o Pix; o valor quem define é o banco,
- * pelo plano. Enquanto o Pix está na tela perguntamos se já caiu — e o aviso do
- * Mercado Pago faz o mesmo por fora, então fechar a tela não perde nada.
+ * pelo plano. As cobranças avulsas, que o ADM cria, também se pagam aqui.
  */
-const PERGUNTAR_A_CADA = 5000
 
 function situacao(a) {
   if (a.status === 'SUSPENSA') return { label: 'Suspensa', tom: 'warn' }
@@ -36,17 +35,17 @@ function impedimento(a, plano) {
 export default function MinhaAssinatura() {
   const { profile } = useAuth()
   const { recarregar } = useAcademia()
-  const { sucesso, erro: toastErro } = useToast()
+  const { erro: toastErro } = useToast()
   const [dados, setDados] = useState(null) // { assinatura, plano, pagamentos }
   const [gerando, setGerando] = useState(null)
   const [pix, setPix] = useState(null)
-  const [pago, setPago] = useState(null) // validade nova, depois de confirmado
+  const [validaAte, setValidaAte] = useState(null) // a nova, depois de confirmado
 
   const carregar = useCallback(async () => {
     const [a, p] = await Promise.all([
       supabase.from('vw_assinaturas').select('*').eq('user_id', profile.id).maybeSingle(),
       supabase.from('assinatura_pagamentos')
-        .select('id,created_at,plano_nome,periodo,valor,status,pago_em,expira_em,valida_ate')
+        .select('id,created_at,plano_nome,periodo,descricao,valor,status,mp_id,pago_em,expira_em,valida_ate')
         .eq('user_id', profile.id).neq('status', 'ERRO').order('created_at', { ascending: false }).limit(24),
     ])
     if (a.error || p.error) toastErro(traduzErro(a.error || p.error))
@@ -71,66 +70,31 @@ export default function MinhaAssinatura() {
     return () => { vivo = false }
   }, [carregar, recarregar])
 
-  const aoPagar = useRef(null)
-  useEffect(() => {
-    aoPagar.current = (validaAte) => {
-      setPago(validaAte ?? true)
-      carregar()
-      recarregar()
-    }
-  }, [carregar, recarregar])
-
-  const pixId = pix && !pago ? pix.id : null
-  useEffect(() => {
-    if (!pixId) return undefined
-    let vivo = true
-    let t
-    const perguntar = async () => {
-      // em segundo plano (no app do banco) não gasta rede; na volta, pergunta
-      const r = document.hidden ? null : await verificarPix(pixId).catch(() => null)
-      if (!vivo) return
-      if (r?.status === 'PAGO') return aoPagar.current(r.valida_ate)
-      t = setTimeout(perguntar, PERGUNTAR_A_CADA)
-    }
-    const voltou = () => {
-      if (document.hidden) return
-      clearTimeout(t)
-      t = setTimeout(perguntar, 300)
-    }
-    t = setTimeout(perguntar, PERGUNTAR_A_CADA)
-    document.addEventListener('visibilitychange', voltou)
-    return () => {
-      vivo = false
-      clearTimeout(t)
-      document.removeEventListener('visibilitychange', voltou)
-    }
-  }, [pixId])
-
-  async function pagar(periodo) {
-    setGerando(periodo)
-    try {
-      setPago(null)
-      setPix(await gerarPix(periodo))
-      carregar()
-    } catch (e) {
-      toastErro(e.message)
-    }
-    setGerando(null)
+  function aoPagar(ate) {
+    setValidaAte(ate ?? null)
+    carregar()
+    recarregar()
   }
 
-  async function copiar() {
+  /** Mostra um Pix: o novo do período escolhido ou o de uma cobrança em aberto. */
+  async function pagar(qual, buscar) {
+    setGerando(qual)
     try {
-      await navigator.clipboard.writeText(pix.copia_cola)
-      sucesso('Código Pix copiado.')
-    } catch {
-      toastErro('Não consegui copiar — selecione o código e copie.')
+      setValidaAte(null)
+      setPix(await buscar(qual))
+      carregar()
+    } catch (e) {
+      toastErro(e.code ? traduzErro(e) : e.message)
     }
+    setGerando(null)
   }
 
   if (!dados) return <div className="page"><Loading texto="Carregando sua assinatura…" altura={320} /></div>
   const { assinatura: a, plano, pagamentos } = dados
 
-  if (!a) {
+  const avulsas = pagamentos.filter((p) => p.periodo === 'AVULSO' && emAberto(p))
+
+  if (!a && !pagamentos.length) {
     return (
       <div className="page">
         <Card>
@@ -142,13 +106,31 @@ export default function MinhaAssinatura() {
     )
   }
 
-  const s = situacao(a)
-  const dias = diasParaVencer(a.valida_ate)
-  const motivo = impedimento(a, plano)
+  const s = a && situacao(a)
+  const dias = a && diasParaVencer(a.valida_ate)
+  const motivo = a && impedimento(a, plano)
   const economia = plano?.valor_mensal > 0 && plano?.valor_anual > 0 ? plano.valor_mensal * 12 - plano.valor_anual : 0
 
   return (
     <div className="page">
+      {avulsas.length > 0 && (
+        <Card>
+          <CardHead title={avulsas.length > 1 ? 'Cobranças em aberto' : 'Cobrança em aberto'} subtitle="À parte da sua assinatura" />
+          <div className="card-body col" style={{ gap: 12 }}>
+            {avulsas.map((p) => (
+              <div key={p.id} className="row" style={{ justifyContent: 'space-between', gap: 10 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <b style={{ overflowWrap: 'anywhere' }}>{p.descricao}</b>
+                  <div className="small dim">{moeda(p.valor)} · pague até {dataHora(p.expira_em)}</div>
+                </div>
+                <Button variant="primary" icon={QrCode} loading={gerando === p.id} disabled={Boolean(gerando)} onClick={() => pagar(p.id, buscarPix)}>Pagar</Button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {a && (
       <Card className="card-pad col" style={{ gap: 10 }}>
         <div className="row" style={{ justifyContent: 'space-between', gap: 10 }}>
           <b style={{ fontSize: '1.1rem' }}>{a.plano_nome ? `Plano ${a.plano_nome}` : 'Assinatura do GJITSU'}</b>
@@ -167,8 +149,10 @@ export default function MinhaAssinatura() {
           )}
         </p>
       </Card>
+      )}
 
-      {motivo ? <Alert tom="info" icon={CreditCard}>{motivo}</Alert> : (
+      {motivo && <Alert tom="info" icon={CreditCard}>{motivo}</Alert>}
+      {a && !motivo && (
         <Card>
           <CardHead title="Pagar com Pix" subtitle={dias < 0 ? 'O novo período começa hoje' : 'O novo período soma ao que ainda falta'} />
           <div className="card-body grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))' }}>
@@ -182,7 +166,7 @@ export default function MinhaAssinatura() {
                   <div className="small dim">
                     {p === 'MENSAL' ? 'Mais 1 mês' : economia > 0 ? `Mais 1 ano · economia de ${moeda(economia)}` : 'Mais 1 ano'}
                   </div>
-                  <Button variant="primary" icon={QrCode} loading={gerando === p} disabled={Boolean(gerando)} onClick={() => pagar(p)}>
+                  <Button variant="primary" icon={QrCode} loading={gerando === p} disabled={Boolean(gerando)} onClick={() => pagar(p, gerarPix)}>
                     Gerar Pix
                   </Button>
                 </Card>
@@ -197,14 +181,14 @@ export default function MinhaAssinatura() {
           <CardHead title="Pagamentos" />
           <TableWrap>
             <table className="table">
-              <thead><tr><th>Data</th><th>Plano</th><th>Valor</th><th>Situação</th></tr></thead>
+              <thead><tr><th>Data</th><th>Referente a</th><th>Valor</th><th>Situação</th></tr></thead>
               <tbody>
                 {pagamentos.map((p) => {
                   const st = situacaoPagamento(p)
                   return (
                     <tr key={p.id}>
                       <td data-label="Data">{dataHora(p.pago_em ?? p.created_at)}</td>
-                      <td data-label="Plano">{p.plano_nome} · {PERIODO[p.periodo].toLowerCase()}</td>
+                      <td data-label="Referente a">{nomeCobranca(p)}</td>
                       <td data-label="Valor">{moeda(p.valor)}</td>
                       <td data-label="Situação">
                         <Badge tom={st.tom}>{st.label}</Badge>
@@ -219,52 +203,12 @@ export default function MinhaAssinatura() {
         </Card>
       )}
 
-      <Modal
-        open={Boolean(pix)}
-        onClose={() => setPix(null)}
-        title={pago ? 'Pagamento confirmado' : 'Pague com Pix'}
-        subtitle={pix && `Plano ${pix.plano} · ${PERIODO[pix.periodo].toLowerCase()} · ${moeda(pix.valor)}`}
-        largura={440}
-        footer={
-          <>
-            <Button variant={pago ? 'primary' : 'ghost'} onClick={() => setPix(null)}>Fechar</Button>
-            {!pago && <Button variant="primary" icon={Copy} onClick={copiar}>Copiar código</Button>}
-          </>
-        }
-      >
-        {pix && (
-          <div className="modal-body col" style={{ gap: 14, alignItems: 'center', textAlign: 'center' }}>
-            {pago ? (
-              <>
-                <CheckCircle2 size={56} style={{ color: 'var(--ok, #1f9d55)' }} />
-                <p role="status">
-                  Recebemos o seu pagamento. Obrigado!
-                  {typeof pago === 'string' && <><br />Sua assinatura vale até <b>{fmtData(pago)}</b>.</>}
-                </p>
-              </>
-            ) : (
-              <>
-                {pix.qr_base64 && (
-                  <img
-                    src={`data:image/png;base64,${pix.qr_base64}`}
-                    alt="QR Code do Pix"
-                    style={{ width: 'min(240px, 100%)', background: '#fff', padding: 10, borderRadius: 12 }}
-                  />
-                )}
-                <p className="small">No app do seu banco, escolha <b>Pix</b> e leia o QR Code, ou use o <b>Pix copia e cola</b>.</p>
-                <textarea
-                  className="input small" readOnly rows={3} value={pix.copia_cola} aria-label="Código Pix copia e cola"
-                  onFocus={(e) => e.target.select()} style={{ width: '100%', resize: 'none', wordBreak: 'break-all' }}
-                />
-                <p className="small dim" role="status">
-                  Aguardando o pagamento… A confirmação aparece aqui sozinha.
-                  {pix.expira_em && <><br />Este Pix vale até {dataHora(pix.expira_em)}.</>}
-                </p>
-              </>
-            )}
-          </div>
-        )}
-      </Modal>
+      <PixModal pix={pix} onClose={() => setPix(null)} aoPagar={aoPagar}>
+        <p>
+          Recebemos o seu pagamento. Obrigado!
+          {validaAte && <><br />Sua assinatura vale até <b>{fmtData(validaAte)}</b>.</>}
+        </p>
+      </PixModal>
     </div>
   )
 }

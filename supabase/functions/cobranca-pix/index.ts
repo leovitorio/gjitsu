@@ -2,11 +2,14 @@
  * cobranca-pix — a assinatura do GJITSU paga por Pix, pelo Mercado Pago.
  *
  *   POST …/gerar      { periodo }  o dono da academia pede o Pix (logado)
+ *   POST …/avulso     { valor, descricao, dias, user_id | nome, email }
+ *                                  o ADM cobra algo à parte da assinatura
+ *   POST …/cancelar   { id }       o ADM desiste de uma cobrança pendente
  *   POST …/verificar  { id }       a tela pergunta se já caiu (logado)
  *   POST …/aviso                   o Mercado Pago avisa que algo mudou
  *
  * Publicada com "Verify JWT" desligado, porque o Mercado Pago não tem login do
- * Supabase; `gerar` e `verificar` conferem o login aqui dentro.
+ * Supabase; as outras rotas conferem o login aqui dentro.
  *
  * O aviso não precisa ser confiável: dele só se aproveita o NÚMERO do pagamento.
  * Situação, valor e cobrança vêm sempre de uma consulta ao Mercado Pago com o
@@ -22,7 +25,10 @@ const CORS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 const MP = 'https://api.mercadopago.com/v1/payments'
-const VALE_POR = 24 * 60 * 60 * 1000
+const DIA = 24 * 60 * 60 * 1000
+const VALIDADES = [1, 3, 7, 15] // dias; o Mercado Pago aceita até 30
+// o Mercado Pago exige um e-mail de quem paga; avulsa sem e-mail usa este
+const SEM_EMAIL = 'pagador@gjitsu.com.br'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const responder = (corpo: unknown, status = 200) => Response.json(corpo, { status, headers: CORS })
@@ -65,6 +71,8 @@ async function quemPede(req: Request): Promise<string> {
   return id
 }
 
+const ehAdm = async (id: string) => (await banco(`profiles?id=eq.${id}&select=role`))[0]?.role === 'ADM'
+
 // ------------------------------------------------------------ Mercado Pago
 type Pagamento = {
   id: number; status: string; live_mode?: boolean; external_reference?: string | null
@@ -104,31 +112,34 @@ async function aplicar(p: Pagamento) {
   }
 }
 
-// ----------------------------------------------------------------- as rotas
-async function gerar(req: Request) {
-  const usuario = await quemPede(req)
-  const t = token()
-  const { periodo } = await req.json().catch(() => ({}))
-  const c = await rpc('cobranca_abrir', { p_user: usuario, p_periodo: periodo })
-  const paraTela = (x: Record<string, unknown>) => ({
-    id: c.id, plano: c.plano, periodo: c.periodo, valor: c.valor,
+// ---------------------------------------------------------------- a cobrança
+type Cobranca = {
+  id: string; nova: boolean; periodo: string; valor: number; plano?: string; descricao?: string
+  nome?: string | null; email?: string | null
+  copia_cola?: string; qr_base64?: string | null; expira_em?: string
+}
+
+/** Cria o Pix da cobrança no Mercado Pago (ou devolve o que ela já tem). */
+async function criarPix(c: Cobranca, descricao: string, dias: number) {
+  const paraTela = (x: Partial<Cobranca>) => ({
+    id: c.id, plano: c.plano, descricao: c.descricao, periodo: c.periodo, valor: c.valor,
     copia_cola: x.copia_cola, qr_base64: x.qr_base64, expira_em: x.expira_em,
   })
   if (!c.nova) return responder(paraTela(c))
 
-  const expira = new Date(Date.now() + VALE_POR)
+  const expira = new Date(Date.now() + dias * DIA)
   const r = await fetch(MP, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${t}`, 'Content-Type': 'application/json', 'X-Idempotency-Key': c.id },
+    headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'application/json', 'X-Idempotency-Key': c.id },
     body: JSON.stringify({
       transaction_amount: Number(c.valor),
-      description: `GJITSU - plano ${c.plano} (${String(c.periodo).toLowerCase()})`,
+      description: descricao,
       payment_method_id: 'pix',
       external_reference: c.id,
       notification_url: `${base()}/functions/v1/cobranca-pix/aviso`,
       date_of_expiration: expira.toISOString().replace('Z', '+00:00'),
       // só o que o Mercado Pago precisa: o e-mail é obrigatório
-      payer: { email: c.email, first_name: String(c.nome ?? '').trim().split(/\s+/)[0] || undefined },
+      payer: { email: c.email || SEM_EMAIL, first_name: String(c.nome ?? '').trim().split(/\s+/)[0] || undefined },
     }),
   })
   const texto = await r.text()
@@ -147,12 +158,64 @@ async function gerar(req: Request) {
   return responder(paraTela(dados))
 }
 
+// ----------------------------------------------------------------- as rotas
+async function gerar(req: Request) {
+  const usuario = await quemPede(req)
+  token() // sem a credencial, nem abre a cobrança
+  const { periodo } = await req.json().catch(() => ({}))
+  const c = await rpc('cobranca_abrir', { p_user: usuario, p_periodo: periodo })
+  return criarPix(c, `GJITSU - plano ${c.plano} (${String(c.periodo).toLowerCase()})`, 1)
+}
+
+async function avulso(req: Request) {
+  const usuario = await quemPede(req)
+  token()
+  const d = await req.json().catch(() => ({}))
+  const dias = Number(d.dias ?? 1)
+  if (!VALIDADES.includes(dias)) throw new Aviso('Escolha por quanto tempo o Pix vale.')
+  const email = String(d.email ?? '').trim()
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Aviso('E-mail inválido.')
+  const c = await rpc('cobranca_abrir_avulsa', {
+    p_adm: usuario, p_user: d.user_id || null, p_nome: d.nome ?? null,
+    p_valor: Number(d.valor) || null, p_descricao: d.descricao ?? null,
+  })
+  return criarPix({ ...c, email: c.email || email }, `GJITSU - ${c.descricao}`, dias)
+}
+
+async function cancelar(req: Request) {
+  const usuario = await quemPede(req)
+  const { id } = await req.json().catch(() => ({}))
+  if (!UUID.test(String(id))) throw new Aviso('Cobrança inválida.')
+  if (!(await ehAdm(usuario))) throw new Aviso('Só o administrador do sistema cancela cobranças.', 403)
+  const [c] = await banco(`assinatura_pagamentos?id=eq.${id}&select=status,mp_id`)
+  if (!c) throw new Aviso('Cobrança não encontrada.', 404)
+
+  if (c.status === 'PENDENTE' && c.mp_id) {
+    const r = await fetch(`${MP}/${c.mp_id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'application/json', 'X-Idempotency-Key': `${id}-cancelar` },
+      body: JSON.stringify({ status: 'cancelled' }),
+    })
+    const texto = await r.text()
+    if (!r.ok) {
+      // pode ter sido pago neste instante: quem diz é o Mercado Pago
+      console.error(`Mercado Pago não cancelou ${id}: ${r.status} ${texto.slice(0, 300)}`)
+      const p = await consultar(c.mp_id)
+      if (p) await aplicar(p)
+      if (!p || p.status === 'pending') throw new Aviso('O Mercado Pago não cancelou agora. Tente de novo em instantes.', 502)
+    }
+  }
+  // só fecha o que segue pendente: o que foi pago continua pago
+  await rpc('cobranca_encerrar', { p_id: id, p_status: 'CANCELADO' })
+  const [agora] = await banco(`assinatura_pagamentos?id=eq.${id}&select=status`)
+  return responder({ status: agora.status })
+}
+
 async function verificar(req: Request) {
   const usuario = await quemPede(req)
   const { id } = await req.json().catch(() => ({}))
   if (!UUID.test(String(id))) throw new Aviso('Cobrança inválida.')
-  const [eu] = await banco(`profiles?id=eq.${usuario}&select=role`)
-  const minha = eu?.role === 'ADM' ? '' : `&user_id=eq.${usuario}`
+  const minha = (await ehAdm(usuario)) ? '' : `&user_id=eq.${usuario}`
   const ler = async () => (await banco(`assinatura_pagamentos?id=eq.${id}${minha}&select=status,valida_ate,mp_id`))[0]
 
   const antes = await ler()
@@ -183,6 +246,8 @@ Deno.serve(async (req) => {
   const rota = new URL(req.url).pathname.split('/').filter(Boolean).pop()
   try {
     if (rota === 'gerar') return await gerar(req)
+    if (rota === 'avulso') return await avulso(req)
+    if (rota === 'cancelar') return await cancelar(req)
     if (rota === 'verificar') return await verificar(req)
     if (rota === 'aviso') return await aviso(req)
     return responder({ erro: 'não encontrado' }, 404)
