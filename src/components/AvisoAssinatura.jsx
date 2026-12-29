@@ -1,10 +1,8 @@
 import { CreditCard } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { useAcademia } from '../lib/academia'
-import { diasParaVencer } from '../lib/assinatura'
+import { AVISAR_COM, diasParaVencer } from '../lib/assinatura'
 import { Alert } from './ui'
-
-const AVISAR_COM = 7 // dias
 
 /** Faixa no alto das telas, só para o dono da assinatura: vencendo ou vencida. */
 export default function AvisoAssinatura() {

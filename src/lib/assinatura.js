@@ -19,6 +19,23 @@ export function diasParaVencer(validaAte) {
   return Math.round((Date.parse(validaAte) - Date.parse(hojeISO())) / 86_400_000)
 }
 
+/** Faltando tantos dias ou menos, avisamos o dono e destacamos no controle. */
+export const AVISAR_COM = 7
+
+/** '2026-12-29T…' → '2026-12', no fuso de Brasília. */
+export const mesDe = (iso) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }).slice(0, 7)
+
+export const FORMA = {
+  MERCADO_PAGO: 'Pix pelo app',
+  PIX: 'Pix direto',
+  DINHEIRO: 'Dinheiro',
+  TRANSFERENCIA: 'Transferência',
+  CARTAO: 'Cartão',
+  OUTRO: 'Outro',
+}
+/** As que o ADM registra à mão. */
+export const FORMAS_MANUAIS = Object.entries(FORMA).filter(([v]) => v !== 'MERCADO_PAGO').map(([value, label]) => ({ value, label }))
+
 export const PERIODO = { MENSAL: 'Mensal', ANUAL: 'Anual' }
 
 export const SITUACAO_PAGAMENTO = {

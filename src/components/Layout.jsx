@@ -249,7 +249,18 @@ const NAV = [
   // visão global: só o gestor do sistema
   { to: '/sistema/usuarios', label: 'Usuários do sistema', icon: ShieldCheck, roles: ['ADM'], grupo: 'sistema' },
   // quem pode criar academias e unidades, e quantas: planos e assinaturas
-  { to: '/sistema/assinaturas', label: 'Assinaturas', icon: CreditCard, roles: ['ADM'], grupo: 'sistema' },
+  {
+    to: '/sistema/assinaturas',
+    label: 'Assinaturas',
+    icon: CreditCard,
+    roles: ['ADM'],
+    grupo: 'sistema',
+    sub: [
+      { to: '/sistema/assinaturas', label: 'Controle' },
+      { to: '/sistema/assinaturas/pagamentos', label: 'Pagamentos' },
+      { to: '/sistema/assinaturas/planos', label: 'Planos' },
+    ],
+  },
 
   // sem grupo: fora da barra lateral (já está no menu do usuário), mas vale
   // para a barra do celular e para o título da página

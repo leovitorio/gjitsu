@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Building2, CreditCard, MapPin, Pencil, Plus, Search, Trash2, Users } from 'lucide-react'
+import { useParams } from 'react-router-dom'
+import { Building2, CreditCard, MapPin, Pencil, Plus, Trash2, Users } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
-import { data as fmtData, moeda, numero } from '../lib/format'
+import { moeda, numero } from '../lib/format'
 import {
   Alert,
-  Avatar,
   Badge,
   Button,
   Card,
@@ -16,12 +16,10 @@ import {
   Loading,
   Modal,
   Select,
-  SelectMenu,
-  Stat,
   Switch,
-  TableWrap,
   Textarea,
 } from '../components/ui'
+import ControleAssinaturas from '../components/ControleAssinaturas'
 import PagamentosAssinaturas from '../components/PagamentosAssinaturas'
 
 /*
@@ -44,14 +42,6 @@ const SITUACOES = [
   { valor: 'TESTE', label: 'Em teste', tom: 'info' },
   { valor: 'SUSPENSA', label: 'Suspensa', tom: 'warn' },
   { valor: 'CANCELADA', label: 'Cancelada', tom: undefined },
-]
-const SITUACAO_MAP = Object.fromEntries(SITUACOES.map((s) => [s.valor, s]))
-
-const FILTROS = [
-  { value: '', label: 'Todas as assinaturas' },
-  { value: 'VIGENTE', label: 'Em vigor' },
-  { value: 'FORA', label: 'Vencidas, suspensas ou canceladas' },
-  { value: 'LIMITE', label: 'No limite de academias' },
 ]
 
 const PLANO_VAZIO = {
@@ -77,21 +67,15 @@ const dinheiro = (v) => {
   return Number.isFinite(n) ? n : null
 }
 
-/** A situação que vale hoje: "ativa" com a validade passada é vencida. */
-function situacao(a) {
-  if (!a.vigente && (a.status === 'ATIVA' || a.status === 'TESTE')) return { label: 'Vencida', tom: 'warn' }
-  return SITUACAO_MAP[a.status] ?? { label: a.status }
-}
-
 export default function Assinaturas() {
+  const { secao } = useParams() // Controle (sem seção), pagamentos ou planos
   const { sucesso, erro: toastErro } = useToast()
   const confirmar = useConfirm()
 
   const [planos, setPlanos] = useState([])
   const [assinaturas, setAssinaturas] = useState([])
+  const [pagamentos, setPagamentos] = useState([])
   const [carregando, setCarregando] = useState(true)
-  const [busca, setBusca] = useState('')
-  const [filtro, setFiltro] = useState('')
   const [salvando, setSalvando] = useState(false)
   // formulários abertos: o do plano e o da assinatura
   const [plano, setPlano] = useState(null)
@@ -100,14 +84,20 @@ export default function Assinaturas() {
   const [usuarios, setUsuarios] = useState([])
 
   const carregar = useCallback(async () => {
-    const [p, a] = await Promise.all([
+    const [p, a, g] = await Promise.all([
       supabase.from('planos_sistema').select('*').order('ordem').order('nome'),
       supabase.from('vw_assinaturas').select('*').order('nome'),
+      supabase.from('assinatura_pagamentos')
+        .select('id,user_id,created_at,plano_nome,periodo,valor,status,forma,mp_id,pago_em,expira_em,valida_ate,pessoa:profiles!assinatura_pagamentos_user_id_fkey(nome,email)')
+        .neq('status', 'ERRO').order('created_at', { ascending: false }).limit(1000),
     ])
-    const erro = p.error || a.error
+    const erro = p.error || a.error || g.error
     if (erro) toastErro(traduzErro(erro))
     setPlanos(p.data ?? [])
     setAssinaturas(a.data ?? [])
+    // o mais recente primeiro, pela data em que o dinheiro entrou
+    const quando = (x) => x.pago_em ?? x.created_at
+    setPagamentos((g.data ?? []).sort((x, y) => Date.parse(quando(y)) - Date.parse(quando(x))))
     setCarregando(false)
   }, [toastErro])
 
@@ -118,29 +108,6 @@ export default function Assinaturas() {
     for (const a of assinaturas) if (a.plano_id) mapa.set(a.plano_id, (mapa.get(a.plano_id) ?? 0) + 1)
     return mapa
   }, [assinaturas])
-
-  const noLimite = (a) => a.vigente && a.max_academias != null && a.academias_usadas >= a.max_academias
-
-  const totais = useMemo(
-    () => ({
-      todos: assinaturas.length,
-      vigentes: assinaturas.filter((a) => a.vigente).length,
-      fora: assinaturas.filter((a) => !a.vigente).length,
-      limite: assinaturas.filter(noLimite).length,
-    }),
-    [assinaturas],
-  )
-
-  const filtradas = useMemo(() => {
-    const termo = busca.trim().toLowerCase()
-    return assinaturas.filter((a) => {
-      if (filtro === 'VIGENTE' && !a.vigente) return false
-      if (filtro === 'FORA' && a.vigente) return false
-      if (filtro === 'LIMITE' && !noLimite(a)) return false
-      if (!termo) return true
-      return [a.nome, a.email, a.plano_nome].filter(Boolean).join(' ').toLowerCase().includes(termo)
-    })
-  }, [assinaturas, busca, filtro])
 
   /* ------------------------------- planos ------------------------------- */
 
@@ -296,21 +263,31 @@ export default function Assinaturas() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div className="page-actions">
-          <Button icon={Plus} onClick={() => setPlano({ ...PLANO_VAZIO })}>Novo plano</Button>
-          <Button variant="primary" icon={Plus} onClick={abrirNova}>Nova assinatura</Button>
+      {secao !== 'pagamentos' && (
+        <div className="page-head">
+          <div className="page-actions">
+            {secao === 'planos'
+              ? <Button variant="primary" icon={Plus} onClick={() => setPlano({ ...PLANO_VAZIO })}>Novo plano</Button>
+              : <Button variant="primary" icon={Plus} onClick={abrirNova}>Nova assinatura</Button>}
+          </div>
         </div>
-      </div>
+      )}
 
-      <div className="grid grid-stats">
-        <Stat label="Assinantes" value={numero(totais.todos)} icon={Users} tom="accent" />
-        <Stat label="Em vigor" value={numero(totais.vigentes)} icon={CreditCard} tom="ok" />
-        <Stat label="Fora do ar" value={numero(totais.fora)} icon={CreditCard} tom={totais.fora ? 'warn' : 'ok'} />
-        <Stat label="No limite" value={numero(totais.limite)} icon={Building2} tom={totais.limite ? 'warn' : 'ok'} />
-      </div>
+      {secao === 'pagamentos' && <PagamentosAssinaturas pagamentos={pagamentos} aoMudar={carregar} />}
+
+      {!['pagamentos', 'planos'].includes(secao) && (
+        <ControleAssinaturas
+          assinaturas={assinaturas}
+          pagamentos={pagamentos}
+          aoCriar={abrirNova}
+          aoEditar={abrirEdicao}
+          aoRemover={removerAssinatura}
+          aoMudar={carregar}
+        />
+      )}
 
       {/* ------------------------------ planos ------------------------------ */}
+      {secao === 'planos' && (
       <Card>
         <CardHead title="Planos" subtitle="O que cada plano libera" />
         <div className="card-body">
@@ -368,98 +345,7 @@ export default function Assinaturas() {
           )}
         </div>
       </Card>
-
-      {/* ---------------------------- assinantes ---------------------------- */}
-      <div className="row">
-        <div className="input-icon" style={{ flex: 1, minWidth: 220, maxWidth: 380 }}>
-          <Search size={16} />
-          <input className="input" placeholder="Buscar por nome, e-mail ou plano…"
-            value={busca} onChange={(e) => setBusca(e.target.value)} />
-        </div>
-        <SelectMenu style={{ maxWidth: 260 }} value={filtro} onChange={(e) => setFiltro(e.target.value)}
-          aria-label="Filtrar assinaturas" options={FILTROS} />
-        <Badge>{numero(filtradas.length)} assinatura(s)</Badge>
-      </div>
-
-      <Card>
-        {filtradas.length === 0 ? (
-          <Empty icon={Users} title={assinaturas.length ? 'Nada encontrado' : 'Nenhuma assinatura ainda'}
-            action={!assinaturas.length ? <Button variant="primary" icon={Plus} onClick={abrirNova}>Cadastrar a primeira</Button> : null}>
-            {assinaturas.length
-              ? 'Tente outro termo ou filtro.'
-              : 'Cadastre quem pagou a assinatura: só essas pessoas criam academias e unidades.'}
-          </Empty>
-        ) : (
-          <TableWrap>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Usuário</th>
-                  <th>Plano</th>
-                  <th>Academias</th>
-                  <th>Unidades</th>
-                  <th>Situação</th>
-                  <th className="actions">Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtradas.map((a) => {
-                  const s = situacao(a)
-                  const limiteAcad = a.max_academias != null && a.academias_usadas >= a.max_academias
-                  const limiteFil = a.max_filiais != null && a.filiais_usadas >= a.max_filiais
-                  return (
-                    <tr key={a.id}>
-                      <td data-label="Usuário">
-                        <div className="person">
-                          <Avatar nome={a.nome} url={a.avatar_url} size="sm" />
-                          <div style={{ minWidth: 0 }}>
-                            <div className="person-name truncate">{a.nome}</div>
-                            <div className="person-meta truncate">{a.email}</div>
-                          </div>
-                        </div>
-                      </td>
-                      <td data-label="Plano">
-                        {a.plano_nome ?? <span className="dim">Sem plano</span>}
-                        {(a.max_academias_proprio != null || a.max_filiais_proprio != null) && (
-                          <div className="small dim">limites próprios</div>
-                        )}
-                      </td>
-                      <td data-label="Academias">
-                        <Badge tom={limiteAcad ? 'warn' : undefined}>
-                          {numero(a.academias_usadas)} de {numero(a.max_academias)}
-                        </Badge>
-                      </td>
-                      <td data-label="Unidades">
-                        {/* crédito total: somando as unidades de todas as academias */}
-                        <Badge tom={limiteFil ? 'warn' : undefined}>
-                          {numero(a.filiais_usadas)} de {numero(a.max_filiais)}
-                        </Badge>
-                      </td>
-                      <td data-label="Situação">
-                        <Badge tom={s.tom}>{s.label}</Badge>
-                        <div className="small dim">
-                          {a.valida_ate ? `até ${fmtData(a.valida_ate)}` : 'sem vencimento'}
-                        </div>
-                      </td>
-                      <td data-label="Ações" className="actions">
-                        <div className="row-tight" style={{ gap: 4, justifyContent: 'flex-end' }}>
-                          <Button size="sm" icon={Pencil} onClick={() => abrirEdicao(a)}>Editar</Button>
-                          <button type="button" className="icon-btn" aria-label="Remover assinatura" title="Remover"
-                            onClick={() => removerAssinatura(a)}>
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </TableWrap>
-        )}
-      </Card>
-
-      <PagamentosAssinaturas aoMudar={carregar} />
+      )}
 
       {/* ---------------------------- modal plano ---------------------------- */}
       <Modal

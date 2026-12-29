@@ -259,7 +259,7 @@ export default function App() {
         {/* planos e assinaturas: quem cria academias e unidades, e quantas.
             Exclusiva do ADM (a RLS de assinaturas repete a regra) */}
         <Route
-          path="sistema/assinaturas"
+          path="sistema/assinaturas/:secao?"
           element={
             <Protegida roles={['ADM']}>
               <Assinaturas />

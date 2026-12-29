@@ -9223,9 +9223,12 @@ select
   p.nome,
   p.email,
   p.avatar_url,
+  p.telefone,
   p.role as role_sistema,
   a.plano_id,
   pl.nome  as plano_nome,
+  pl.valor_mensal,
+  pl.valor_anual,
   pl.ativo as plano_ativo,
   a.status,
   a.valida_ate,
@@ -9237,6 +9240,7 @@ select
   coalesce(a.max_academias, pl.max_academias) as max_academias,
   coalesce(a.max_filiais, pl.max_filiais)     as max_filiais,
   public.assinatura_vigente(a.status, a.valida_ate) as vigente,
+  (select string_agg(x.nome, ', ' order by x.nome) from public.academias x where x.dono_id = a.user_id) as academias_nomes,
   (select count(*) from public.academias x where x.dono_id = a.user_id)::integer as academias_usadas,
   (select count(*)
      from public.filiais f
@@ -12845,7 +12849,16 @@ create table if not exists public.assinatura_pagamentos (
 );
 create index if not exists assinatura_pagamentos_user_idx on public.assinatura_pagamentos (user_id, created_at desc);
 
-comment on table  public.assinatura_pagamentos is 'Cobranças por Pix da assinatura do GJITSU. Escrita só pela função cobranca-pix.';
+-- MERCADO_PAGO = Pix gerado no app; as outras são registradas à mão pelo ADM
+alter table public.assinatura_pagamentos add column if not exists forma text not null default 'MERCADO_PAGO';
+alter table public.assinatura_pagamentos add column if not exists validade_anterior date;
+alter table public.assinatura_pagamentos add column if not exists registrado_por uuid references public.profiles (id) on delete set null;
+alter table public.assinatura_pagamentos drop constraint if exists assinatura_pagamentos_forma_check;
+alter table public.assinatura_pagamentos add  constraint assinatura_pagamentos_forma_check
+  check (forma in ('MERCADO_PAGO','PIX','DINHEIRO','TRANSFERENCIA','CARTAO','OUTRO'));
+
+comment on table  public.assinatura_pagamentos is 'Pagamentos da assinatura do GJITSU: o Pix gerado no app (escrito pela função cobranca-pix) e os registrados pelo ADM.';
+comment on column public.assinatura_pagamentos.validade_anterior is 'A validade antes deste pagamento: é para onde ela volta se um registro manual for excluído.';
 comment on column public.assinatura_pagamentos.mp_id is 'Número do pagamento no Mercado Pago.';
 
 drop trigger if exists set_updated_at on public.assinatura_pagamentos;
@@ -12948,12 +12961,51 @@ as $$
 $$;
 
 -- ---------------------------------------------------------------------------
+-- Avança a validade por um período pago em p_dia. Serve ao Pix e ao registro
+-- manual. Quem paga em dia não perde os dias que faltam; quem paga atrasado
+-- recomeça do dia em que pagou, sem pagar pelo tempo parado. Suspensa ou
+-- cancelada continua assim: a situação é do ADM.
+--
+-- p_iniciar: assinatura sem vencimento passa a ter um, contado de p_dia. Só o
+-- registro manual faz isso — é o ADM quem decide começar a cobrar alguém.
+-- ---------------------------------------------------------------------------
+create or replace function public.assinatura_renovar(
+  p_user uuid, p_periodo text, p_dia date, p_iniciar boolean,
+  out anterior date, out de date, out ate date
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_a public.assinaturas%rowtype;
+begin
+  select * into v_a from public.assinaturas where user_id = p_user for update;
+  if not found or (v_a.valida_ate is null and not p_iniciar) then
+    return;
+  end if;
+
+  anterior := v_a.valida_ate;
+  de  := greatest(v_a.valida_ate, p_dia); -- greatest ignora nulo
+  ate := (de + case p_periodo when 'ANUAL' then interval '1 year' else interval '1 month' end)::date;
+  update public.assinaturas
+     set valida_ate = ate,
+         status     = case when status = 'TESTE' then 'ATIVA' else status end
+   where id = v_a.id;
+
+  -- o mesmo que definir_assinatura faz: em vigor, a pessoa é dona de rede
+  if v_a.status in ('ATIVA','TESTE') then
+    perform set_config('gjiu.bypass_perfil', 'on', true);
+    update public.profiles set role = 'MESTRE_ADM'
+     where id = p_user and role::text not in ('ADM','MESTRE_ADM');
+    perform set_config('gjiu.bypass_perfil', 'off', true);
+  end if;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
 -- Pagamento aprovado: avança a validade. Pode ser chamada quantas vezes for (o
 -- Mercado Pago repete os avisos, e a tela também pergunta): só a primeira conta.
---
--- Quem paga em dia não perde os dias que faltam; quem paga atrasado recomeça
--- de hoje, sem pagar pelo tempo parado. Suspensa ou cancelada pelo ADM no meio
--- do caminho: o dinheiro é registrado, e a situação continua sendo a do ADM.
 -- ---------------------------------------------------------------------------
 create or replace function public.cobranca_confirmar(
   p_id uuid, p_mp_id text, p_valor numeric, p_pago_em timestamptz
@@ -12965,10 +13017,7 @@ set search_path = public
 as $$
 declare
   v_p     public.assinatura_pagamentos%rowtype;
-  v_a     public.assinaturas%rowtype;
-  v_hoje  date := (now() at time zone 'America/Sao_Paulo')::date;
-  v_base  date;
-  v_nova  date;
+  v_r     record;
   v_nome  text;
 begin
   select * into v_p from public.assinatura_pagamentos where id = p_id for update;
@@ -12985,48 +13034,33 @@ begin
     raise exception 'valor pago (%) menor que o da cobrança (%)', p_valor, v_p.valor;
   end if;
 
-  select * into v_a from public.assinaturas where user_id = v_p.user_id for update;
-  if found and v_a.valida_ate is not null then
-    v_base := greatest(v_a.valida_ate, v_hoje);
-    v_nova := (v_base + case v_p.periodo when 'ANUAL' then interval '1 year' else interval '1 month' end)::date;
-    update public.assinaturas
-       set valida_ate = v_nova,
-           status     = case when status = 'TESTE' then 'ATIVA' else status end
-     where id = v_a.id;
-
-    -- o mesmo que definir_assinatura faz: em vigor, a pessoa é dona de rede
-    if v_a.status in ('ATIVA','TESTE') then
-      perform set_config('gjiu.bypass_perfil', 'on', true);
-      update public.profiles set role = 'MESTRE_ADM'
-       where id = v_p.user_id and role::text not in ('ADM','MESTRE_ADM');
-      perform set_config('gjiu.bypass_perfil', 'off', true);
-    end if;
-  end if;
+  select * into v_r from public.assinatura_renovar(v_p.user_id, v_p.periodo,
+    (coalesce(p_pago_em, now()) at time zone 'America/Sao_Paulo')::date, false);
 
   update public.assinatura_pagamentos
      set status = 'PAGO', mp_id = p_mp_id, pago_em = coalesce(p_pago_em, now()),
-         valida_de = v_base, valida_ate = v_nova
+         validade_anterior = v_r.anterior, valida_de = v_r.de, valida_ate = v_r.ate
    where id = p_id;
 
   -- avisar é cortesia: um erro aqui não pode desfazer o pagamento
   begin
     select nome into v_nome from public.profiles where id = v_p.user_id;
-    if v_nova is not null then
+    if v_r.ate is not null then
       perform public.notificar(array[v_p.user_id], 'Pagamento confirmado',
-        'Sua assinatura do GJITSU vale até ' || to_char(v_nova, 'DD/MM/YYYY') || '.',
+        'Sua assinatura do GJITSU vale até ' || to_char(v_r.ate, 'DD/MM/YYYY') || '.',
         '/assinatura', 'cobranca:' || p_id || ':paga');
     end if;
     perform public.notificar(
       (select array_agg(id) from public.profiles where role = 'ADM'), 'Assinatura paga',
       coalesce(v_nome, 'Conta excluída') || ' pagou R$ ' || replace(v_p.valor::text, '.', ',')
         || ' (' || v_p.plano_nome || ', ' || lower(v_p.periodo) || ').'
-        || case when v_nova is null then ' A validade não mudou: confira a assinatura.' else '' end,
+        || case when v_r.ate is null then ' A validade não mudou: confira a assinatura.' else '' end,
       '/sistema/assinaturas', 'cobranca:' || p_id || ':recebida');
   exception when others then
     raise warning 'Pagamento % sem notificação: %', p_id, sqlerrm;
   end;
 
-  return json_build_object('ok', true, 'repetido', false, 'valida_ate', v_nova);
+  return json_build_object('ok', true, 'repetido', false, 'valida_ate', v_r.ate);
 end;
 $$;
 
@@ -13065,6 +13099,109 @@ begin
   end if;
 end;
 $$;
+
+-- ---------------------------------------------------------------------------
+-- O ADM registra um pagamento que não passou pelo app (dinheiro, Pix direto).
+-- ---------------------------------------------------------------------------
+create or replace function public.registrar_pagamento_assinatura(
+  p_user uuid, p_periodo text, p_valor numeric, p_pago_em date, p_forma text
+)
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id uuid;
+  v_pl public.planos_sistema%rowtype;
+  v_r  record;
+begin
+  if not public.is_adm() then
+    raise exception 'Só o administrador do sistema registra pagamentos.';
+  end if;
+  if p_periodo is null or p_periodo not in ('MENSAL','ANUAL') then
+    raise exception 'Escolha mensal ou anual.';
+  end if;
+  if p_valor is null or p_valor <= 0 then
+    raise exception 'Informe o valor pago.';
+  end if;
+  if p_forma is null or p_forma not in ('PIX','DINHEIRO','TRANSFERENCIA','CARTAO','OUTRO') then
+    raise exception 'Escolha a forma de pagamento.';
+  end if;
+  if p_pago_em is null or p_pago_em > (now() at time zone 'America/Sao_Paulo')::date then
+    raise exception 'A data do pagamento não pode ser no futuro.';
+  end if;
+  if not exists (select 1 from public.assinaturas where user_id = p_user) then
+    raise exception 'Esta pessoa não tem assinatura.';
+  end if;
+
+  select pl.* into v_pl from public.planos_sistema pl
+    join public.assinaturas a on a.plano_id = pl.id where a.user_id = p_user;
+  select * into v_r from public.assinatura_renovar(p_user, p_periodo, p_pago_em, true);
+
+  insert into public.assinatura_pagamentos
+    (user_id, plano_id, plano_nome, periodo, valor, status, forma, registrado_por,
+     pago_em, validade_anterior, valida_de, valida_ate)
+  values
+    (p_user, v_pl.id, coalesce(v_pl.nome, 'Sem plano'), p_periodo, p_valor, 'PAGO', p_forma, auth.uid(),
+     (p_pago_em + time '12:00') at time zone 'America/Sao_Paulo', v_r.anterior, v_r.de, v_r.ate)
+  returning id into v_id;
+
+  begin
+    perform public.notificar(array[p_user], 'Pagamento confirmado',
+      'Sua assinatura do GJITSU vale até ' || to_char(v_r.ate, 'DD/MM/YYYY') || '.',
+      '/assinatura', 'cobranca:' || v_id || ':paga');
+  exception when others then
+    raise warning 'Pagamento % sem notificação: %', v_id, sqlerrm;
+  end;
+
+  return json_build_object('ok', true, 'id', v_id, 'valida_ate', v_r.ate);
+end;
+$$;
+
+-- Registro manual feito por engano: sai da lista, e a validade volta ao que era
+-- — a menos que já tenha mudado depois (outro pagamento, ou o ADM a editou).
+create or replace function public.excluir_pagamento_assinatura(p_id uuid)
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_p      public.assinatura_pagamentos%rowtype;
+  v_voltou boolean;
+begin
+  if not public.is_adm() then
+    raise exception 'Só o administrador do sistema exclui pagamentos.';
+  end if;
+  select * into v_p from public.assinatura_pagamentos where id = p_id for update;
+  if not found then
+    raise exception 'Pagamento não encontrado.';
+  end if;
+  if v_p.forma = 'MERCADO_PAGO' then
+    raise exception 'Este pagamento veio do Mercado Pago e não pode ser excluído.';
+  end if;
+
+  update public.assinaturas set valida_ate = v_p.validade_anterior
+   where user_id = v_p.user_id and valida_ate = v_p.valida_ate;
+  v_voltou := found;
+  delete from public.assinatura_pagamentos where id = p_id;
+  return json_build_object('ok', true, 'validade_voltou', v_voltou);
+end;
+$$;
+
+-- estas duas são da tela do ADM (a permissão é conferida dentro)
+revoke execute on function
+  public.registrar_pagamento_assinatura(uuid, text, numeric, date, text),
+  public.excluir_pagamento_assinatura(uuid)
+from public, anon;
+grant execute on function
+  public.registrar_pagamento_assinatura(uuid, text, numeric, date, text),
+  public.excluir_pagamento_assinatura(uuid)
+to authenticated;
+
+-- peça interna: ninguém a chama pela API
+revoke execute on function public.assinatura_renovar(uuid, text, date, boolean) from public, anon, authenticated;
 
 -- a seção 10 libera tudo para authenticated; estas são só da função cobranca-pix
 revoke execute on function
