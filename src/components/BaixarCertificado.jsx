@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { carregar } from '../lib/carregar'
 import { FileDown } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
 import { useToast } from '../lib/toast'
@@ -32,7 +33,7 @@ export default function BaixarCertificado({ graduacao, compacto = false }) {
   async function baixar() {
     setGerando(true)
     try {
-      const [dados, { baixarPdf }] = await Promise.all([dadosDosCertificados([graduacao.id]), import('../lib/certificado')])
+      const [dados, { baixarPdf }] = await Promise.all([dadosDosCertificados([graduacao.id]), carregar(() => import('../lib/certificado'))])
       await baixarPdf(dados)
     } catch (e) {
       toastErro(e.message)

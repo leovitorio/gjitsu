@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { carregar } from '../lib/carregar'
 import { FileDown, ImageUp, Save, Trash2 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
 import { useToast } from '../lib/toast'
@@ -51,7 +52,7 @@ export default function CertificadoConfig({ academiaId }) {
     let vivo = true
     const t = setTimeout(async () => {
       try {
-        const { desenharPrevia } = await import('../lib/certificado')
+        const { desenharPrevia } = await carregar(() => import('../lib/certificado'))
         const c = document.createElement('canvas')
         c.width = 1485
         c.height = 1050
@@ -85,7 +86,7 @@ export default function CertificadoConfig({ academiaId }) {
     e.target.value = ''
     if (!f) return
     try {
-      const { lerAssinatura } = await import('../lib/certificado')
+      const { lerAssinatura } = await carregar(() => import('../lib/certificado'))
       mudar({ assinatura: await lerAssinatura(f) })
     } catch (x) {
       toastErro(x.message === 'Imagem não carregou.' ? 'Não consegui abrir esta imagem. Use uma foto JPG ou PNG.' : x.message)
@@ -95,7 +96,7 @@ export default function CertificadoConfig({ academiaId }) {
   async function baixarExemplo() {
     setBaixando(true)
     try {
-      const { baixarPdf } = await import('../lib/certificado')
+      const { baixarPdf } = await carregar(() => import('../lib/certificado'))
       await baixarPdf([exemplo], { sangria: true, nome: 'certificado exemplo' })
     } catch (e) {
       toastErro(e.message)

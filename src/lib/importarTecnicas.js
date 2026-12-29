@@ -12,6 +12,7 @@
  * numa aba específica — coisas que o build grátis do SheetJS não escreve.
  */
 import { ETAPAS_TREINO, MODALIDADES, MODALIDADE_MAP, STATUS_GERAL } from './constants'
+import { carregar } from './carregar'
 
 /** minúsculas, sem acento, sem espaços nas pontas — para casar cabeçalho e valor. */
 const norm = (v) =>
@@ -23,7 +24,7 @@ const norm = (v) =>
 
 /** Carrega o ExcelJS sob demanda, lidando com os dois formatos de export. */
 async function carregarExcelJS() {
-  const ns = await import('exceljs')
+  const ns = await carregar(() => import('exceljs'))
   return ns?.default?.Workbook ? ns.default : ns
 }
 

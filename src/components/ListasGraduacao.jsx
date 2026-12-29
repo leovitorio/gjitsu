@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { carregar } from '../lib/carregar'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Award, CalendarDays, Check, CheckCircle2, ChevronRight, FileDown, MapPin, Pencil, Plus, Search, Trash2, UserPlus, Users } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
@@ -592,7 +593,7 @@ function Certificados({ lista, itens, academiaId, onClose }) {
   async function baixar() {
     setGerando(true)
     try {
-      const [d, { baixarPdf }] = await Promise.all([dados(), import('../lib/certificado')])
+      const [d, { baixarPdf }] = await Promise.all([dados(), carregar(() => import('../lib/certificado'))])
       await baixarPdf(d, { sangria: formato === 'GRAFICA', nome: `certificados ${lista.titulo} ${lista.data}` })
       sucesso(`Arquivo com ${numero(d.length)} certificado(s) pronto.`)
       onClose()

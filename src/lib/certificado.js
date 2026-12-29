@@ -1,4 +1,5 @@
 import { FAIXA_MAP } from './constants'
+import { carregar } from './carregar'
 import { imagemFaixa } from './faixa'
 import fonteNome from '../assets/fontes/GreatVibes.ttf?url'
 import fonteTexto from '../assets/fontes/Cormorant.ttf?url'
@@ -275,7 +276,7 @@ const base64 = (buf) => {
  * caixa de corte marcada, para a gráfica.
  */
 export async function gerarPdf(lista, { sangria = false } = {}) {
-  const [{ jsPDF }, ...fontes] = await Promise.all([import('jspdf'), ...Object.keys(FONTES).map(bytesDaFonte)])
+  const [{ jsPDF }, ...fontes] = await Promise.all([carregar(() => import('jspdf')), ...Object.keys(FONTES).map(bytesDaFonte)])
   const S = sangria ? SANGRIA : 0
   const folha = [L + 2 * S, A + 2 * S]
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: folha, compress: true, putOnlyUsedFonts: true })
