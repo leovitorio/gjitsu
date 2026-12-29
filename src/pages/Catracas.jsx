@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Copy, DoorOpen, Lock, LockOpen, Pencil, Plus, RefreshCw, ScanFace, Trash2, UserPlus, Wifi } from 'lucide-react'
+import { Copy, DoorOpen, Lock, LockOpen, Pencil, Plus, RefreshCw, Trash2, UserPlus, Wifi } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
@@ -8,7 +8,6 @@ import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import { dataHora, limpar } from '../lib/format'
 import {
-  Alert,
   Badge,
   Button,
   Card,
@@ -249,13 +248,6 @@ export default function Catracas() {
 
       {academiaId && (
         <>
-          <Alert tom="info" icon={ScanFace}>
-            A catraca fica na <b>rede local</b> da academia e libera por reconhecimento
-            (facial, cartão ou digital). Quem conversa com ela é o <b>agente</b> — um programa
-            que roda num computador dessa rede. Ele lê aqui quem está <b>em dia</b> e grava no
-            equipamento: cadastro, foto e liberação. <b>Em dia → passa; em atraso → não passa.</b>
-          </Alert>
-
           {lista.length === 0 ? (
             <Card className="card-pad">
               <Empty
