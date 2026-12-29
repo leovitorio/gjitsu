@@ -74,6 +74,7 @@ const PRESETS = [
 ]
 
 const CHAVE = 'gjiu.cronometro'
+const CHAVE_SOM = 'gjiu.cronometro.som'
 
 /** 95 → "01:35" */
 function relogio(seg) {
@@ -123,7 +124,9 @@ export default function Cronometro() {
       return PADRAO
     }
   })
-  const [som, setSom] = useState(true)
+  const [som, setSom] = useState(() => {
+    try { return localStorage.getItem(CHAVE_SOM) !== 'nao' } catch { return true }
+  })
   const [fase, setFase] = useState(salvo?.fase ?? PARADO)
   const [round, setRound] = useState(salvo?.round ?? 1)
   const [restante, setRestante] = useState(() => {
@@ -168,6 +171,10 @@ export default function Cronometro() {
   useEffect(() => {
     localStorage.setItem(CHAVE, JSON.stringify(cfg))
   }, [cfg])
+
+  useEffect(() => {
+    try { localStorage.setItem(CHAVE_SOM, som ? 'sim' : 'nao') } catch { /* navegação privada */ }
+  }, [som])
 
   const rodando = fase !== PARADO && fase !== FIM && !pausado
 
@@ -264,12 +271,33 @@ export default function Cronometro() {
     irPara(proxima, { limpar: dormiu })
   }, [cfg, irPara, sons, tocarFim])
 
+  /*
+   * F5 e Ctrl+R com treino em andamento: recarregamos nós. Dá no mesmo na tela,
+   * mas o navegador só leva a liberação do áudio adiante quando é a página que
+   * se recarrega — no F5 dele o som ficaria mudo até o próximo toque.
+   */
+  const emTreino = fase !== PARADO && fase !== FIM
+  useEffect(() => {
+    if (!emTreino) return undefined
+    const recarregar = (e) => {
+      const ctrlR = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r'
+      const f5 = e.key === 'F5' && !e.ctrlKey
+      if (e.shiftKey || e.altKey || !(f5 || ctrlR)) return
+      e.preventDefault()
+      if (!e.repeat) window.location.reload()
+    }
+    window.addEventListener('keydown', recarregar)
+    return () => window.removeEventListener('keydown', recarregar)
+  }, [emTreino])
+
   /* ------------------- voltar a um treino em andamento ------------------ */
   /*
-   * A tela já nasce no ponto certo (ver `salvo`); falta o som. O navegador só
-   * libera o áudio depois de um toque NESTA página: quem veio de outra tela do
-   * app já tocou, quem recarregou ainda não — e aí o primeiro toque, em
-   * qualquer lugar, religa. Na captura, para vir antes do próprio botão.
+   * A tela já nasce no ponto certo (ver `salvo`); falta o som. Pedimos o áudio
+   * na hora, e quem responde é o próprio contexto, passando a `running`: vem
+   * liberado quando foi o app que recarregou (ver o efeito do F5) ou quando o
+   * site tem o som permitido no navegador. Onde fica bloqueado, o primeiro toque
+   * em qualquer lugar religa; na captura, para vir antes do botão tocado, e com
+   * `touchend` porque o iPhone não gera `click` fora deles.
    */
   const agendarRef = useRef(agendarSons)
   useEffect(() => { agendarRef.current = agendarSons }, [agendarSons])
@@ -279,6 +307,7 @@ export default function Cronometro() {
   useEffect(() => { pausadoRef.current = pausado }, [pausado])
 
   useEffect(() => {
+    let ctx = null
     const religar = () => {
       soltar()
       somPresoRef.current = false
@@ -289,18 +318,19 @@ export default function Cronometro() {
         agendarRef.current(f, Math.max(0, (fimRef.current - Date.now()) / 1000))
       }
     }
+    const seLiberou = () => { if (ctx.state === 'running') religar() }
+    const gestos = ['click', 'touchend', 'keydown']
     const soltar = () => {
-      window.removeEventListener('click', religar, true)
-      window.removeEventListener('keydown', religar, true)
+      ctx?.removeEventListener('statechange', seLiberou)
+      gestos.forEach((g) => window.removeEventListener(g, religar, true))
     }
 
     if (salvo && salvo.fase !== FIM) {
-      if (navigator.userActivation?.hasBeenActive) religar()
-      else {
-        somPresoRef.current = true
-        window.addEventListener('click', religar, true)
-        window.addEventListener('keydown', religar, true)
-      }
+      somPresoRef.current = true
+      gestos.forEach((g) => window.addEventListener(g, religar, true))
+      ctx = sonsRef.current.despertar()
+      ctx?.addEventListener('statechange', seLiberou)
+      if (ctx) seLiberou()
     }
     return () => {
       soltar()
