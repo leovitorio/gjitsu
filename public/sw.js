@@ -1,5 +1,5 @@
 /*
- * Service worker do GJITSU — só notificações.
+ * Service worker do GJITSU: notificações e o som do cronômetro ao recarregar.
  *
  * De propósito NÃO guarda nada em cache: o app continua vindo sempre da rede, e
  * uma versão nova nunca fica presa atrás de uma antiga.
@@ -9,6 +9,32 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
 
 // o app pode morar numa subpasta (/gjitsu/): tudo é relativo ao escopo
 const noApp = (caminho) => new URL(String(caminho || '').replace(/^\/+/, ''), self.registration.scope).href
+
+/*
+ * Recarregar o cronômetro com treino em andamento (botão do navegador, puxar a
+ * tela). O navegador corta o som de toda página que ELE recarrega, até o próximo
+ * toque; quando é a página que se recarrega, o som segue liberado. Então
+ * perguntamos à tela se ela assume: se sim, 204 desiste desta recarga (a tela
+ * continua onde está) e ela mesma se recarrega em seguida. Sem resposta rápida,
+ * a recarga acontece normalmente. Só vale para o endereço do cronômetro.
+ */
+const telaAssume = (tela) => new Promise((ok) => {
+  const canal = new MessageChannel()
+  canal.port1.onmessage = (m) => ok(m.data === true)
+  setTimeout(() => ok(false), 400)
+  tela.postMessage({ tipo: 'gjiu:recarregando' }, [canal.port2])
+})
+
+self.addEventListener('fetch', (e) => {
+  const { request } = e
+  if (request.mode !== 'navigate' || !request.isReloadNavigation) return
+  if (!/\/cronometro\/?$/.test(new URL(request.url).pathname)) return
+  e.respondWith((async () => {
+    const telas = await self.clients.matchAll({ type: 'window' })
+    const respostas = await Promise.all(telas.map(telaAssume))
+    return respostas.includes(true) ? new Response(null, { status: 204 }) : fetch(request)
+  })())
+})
 
 self.addEventListener('push', (e) => {
   let n = {}

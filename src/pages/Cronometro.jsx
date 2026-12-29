@@ -272,37 +272,74 @@ export default function Cronometro() {
   }, [cfg, irPara, sons, tocarFim])
 
   /*
-   * F5 e Ctrl+R com treino em andamento: recarregamos nós. Dá no mesmo na tela,
+   * Recarregar com treino em andamento: recarregamos nós. Dá no mesmo na tela,
    * mas o navegador só leva a liberação do áudio adiante quando é a página que
-   * se recarrega — no F5 dele o som ficaria mudo até o próximo toque.
+   * se recarrega — na recarga dele o som ficaria mudo até o próximo toque.
+   *
+   * F5 e Ctrl+R chegam aqui como tecla. O botão do navegador e o puxar da tela
+   * não: quem os vê é o service worker (public/sw.js), que pergunta se
+   * assumimos. A pergunta vai a todas as abas; só a que acabou de receber o
+   * `beforeunload` é a que está sendo recarregada. E só em Chromium
+   * (`userAgentData`), onde isto foi verificado.
    */
+  const sonsRef = useRef(sons)
+  useEffect(() => { sonsRef.current = sons }, [sons])
   const emTreino = fase !== PARADO && fase !== FIM
   useEffect(() => {
     if (!emTreino) return undefined
+    let saindoEm = 0
+    let indo = false
+    const saindo = () => { saindoEm = Date.now() }
+    const recarregarNos = () => {
+      indo = true
+      window.location.reload()
+    }
     const recarregar = (e) => {
       const ctrlR = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r'
       const f5 = e.key === 'F5' && !e.ctrlKey
       if (e.shiftKey || e.altKey || !(f5 || ctrlR)) return
       e.preventDefault()
-      if (!e.repeat) window.location.reload()
+      if (!e.repeat) recarregarNos()
     }
+    const responder = (e) => {
+      if (e.data?.tipo !== 'gjiu:recarregando') return
+      const assume = !indo && Date.now() - saindoEm < 3000 && !!navigator.userAgentData
+        && sonsRef.current.despertar()?.state === 'running'
+      e.ports[0]?.postMessage(assume)
+      if (!assume) return
+      indo = true
+      // o navegador precisa antes largar a recarga dele, ou ignora a nossa
+      setTimeout(recarregarNos, 150)
+    }
+    const sw = navigator.serviceWorker
     window.addEventListener('keydown', recarregar)
-    return () => window.removeEventListener('keydown', recarregar)
+    window.addEventListener('beforeunload', saindo)
+    sw?.addEventListener('message', responder)
+    return () => {
+      window.removeEventListener('keydown', recarregar)
+      window.removeEventListener('beforeunload', saindo)
+      sw?.removeEventListener('message', responder)
+    }
   }, [emTreino])
+
+  // quem nunca ativou as notificações ainda não tem o service worker
+  useEffect(() => {
+    if (!import.meta.env.PROD) return
+    const base = import.meta.env.BASE_URL
+    navigator.serviceWorker?.register(`${base}sw.js`, { scope: base }).catch(() => {})
+  }, [])
 
   /* ------------------- voltar a um treino em andamento ------------------ */
   /*
    * A tela já nasce no ponto certo (ver `salvo`); falta o som. Pedimos o áudio
    * na hora, e quem responde é o próprio contexto, passando a `running`: vem
-   * liberado quando foi o app que recarregou (ver o efeito do F5) ou quando o
+   * liberado quando foi o app que recarregou (ver acima) ou quando o
    * site tem o som permitido no navegador. Onde fica bloqueado, o primeiro toque
    * em qualquer lugar religa; na captura, para vir antes do botão tocado, e com
    * `touchend` porque o iPhone não gera `click` fora deles.
    */
   const agendarRef = useRef(agendarSons)
   useEffect(() => { agendarRef.current = agendarSons }, [agendarSons])
-  const sonsRef = useRef(sons)
-  useEffect(() => { sonsRef.current = sons }, [sons])
   const pausadoRef = useRef(pausado)
   useEffect(() => { pausadoRef.current = pausado }, [pausado])
 
