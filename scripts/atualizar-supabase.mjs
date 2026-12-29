@@ -88,7 +88,7 @@ async function principal() {
   const f = `${URL_PROJETO}/functions/v1/enviar-notificacoes`
   const g = await fetch(f), chave = g.ok ? (await g.json()).chave : null
   console.log(`Notificações no banco: ${b.notificacoes ? 'sim' : 'NÃO'} | pg_net e pg_cron: ${b.extensoes} de 2`)
-  console.log(`Função de envio: ${chave ? 'respondendo' : `NÃO (${g.status})`} | sem o segredo ela recusa: ${(await fetch(f, { method: 'POST' })).status === 401 ? 'sim' : 'NÃO'}`)
+  console.log(`Função de envio: ${chave ? 'respondendo' : `NÃO (${g.status})`} | sem o segredo ela recusa: ${(await (await fetch(f, { method: 'POST' })).text()).includes('não autorizado') ? 'sim' : 'NÃO'}`)
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
