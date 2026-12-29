@@ -13,13 +13,25 @@ import {
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { LogoMark } from '../components/Logo'
-import { Badge, Button, Card, Input } from '../components/ui'
+import { Alert, Badge, Button, Card, Input } from '../components/ui'
 import { SOM_FIM, SOM_INICIO, useSons } from '../lib/sonsCronometro'
+import {
+  DESCANSO,
+  FIM,
+  PARADO,
+  PREPARO,
+  ROUND,
+  alcancar,
+  esquecerTreino,
+  guardarTreino,
+  lerTreino,
+  seguinte,
+} from '../lib/cronometro'
 
 /*
  * Cronômetro de treino: rounds, descanso e a contagem de 3 segundos.
  *
- * Três decisões sustentam o resto do arquivo:
+ * Quatro decisões sustentam o resto do arquivo:
  *
  * 1) O TEMPO VEM DO RELÓGIO, não da soma de ticks. Subtrair 100ms a cada
  *    intervalo acumula erro e para de contar quando o navegador adormece a
@@ -35,13 +47,11 @@ import { SOM_FIM, SOM_INICIO, useSons } from '../lib/sonsCronometro'
  * 3) A CONTAGEM DE 3 SEGUNDOS NÃO ROUBA TEMPO DO DESCANSO: ela são os três
  *    últimos segundos do próprio descanso. Só quando não há descanso entra
  *    uma preparação curta, para que todo round comece contado.
+ *
+ * 4) O TREINO CONTINUA com o app fechado ou a página recarregada: o ponto em
+ *    que ele está fica guardado (lib/cronometro.js) e, na volta, a tela pula
+ *    para onde o relógio mandar. O que não dá é tocar som com o app fechado.
  */
-
-const PARADO = 'PARADO'
-const PREPARO = 'PREPARO'
-const ROUND = 'ROUND'
-const DESCANSO = 'DESCANSO'
-const FIM = 'FIM'
 
 const FASES = {
   [PARADO]: { label: 'Pronto', cor: '#a1a1aa' },
@@ -102,7 +112,11 @@ export default function Cronometro() {
   // isso sem menu e sem volta. É o que a faixa do topo resolve.
   const { autenticado } = useAuth()
 
+  // o treino que ficou em andamento da última vez, já no ponto de agora
+  const [salvo] = useState(() => lerTreino())
+
   const [cfg, setCfg] = useState(() => {
+    if (salvo) return salvo.cfg
     try {
       return { ...PADRAO, ...JSON.parse(localStorage.getItem(CHAVE) || '{}') }
     } catch {
@@ -110,10 +124,16 @@ export default function Cronometro() {
     }
   })
   const [som, setSom] = useState(true)
-  const [fase, setFase] = useState(PARADO)
-  const [round, setRound] = useState(1)
-  const [restante, setRestante] = useState(cfg.round)
-  const [pausado, setPausado] = useState(false)
+  const [fase, setFase] = useState(salvo?.fase ?? PARADO)
+  const [round, setRound] = useState(salvo?.round ?? 1)
+  const [restante, setRestante] = useState(() => {
+    if (!salvo) return cfg.round
+    if (salvo.pausado) return salvo.congelado
+    return Math.max(0, (salvo.fim - Date.now()) / 1000)
+  })
+  const [pausado, setPausado] = useState(salvo?.pausado ?? false)
+  // página recarregada: o navegador só libera o áudio depois de um toque
+  const [somPreso, setSomPreso] = useState(false)
   const [flutuando, setFlutuando] = useState(false)
 
   const sons = useSons(som)
@@ -134,11 +154,12 @@ export default function Cronometro() {
   )
 
   // o instante em que a fase corrente termina; é dele que sai o `restante`
-  const fimRef = useRef(0)
+  const fimRef = useRef(salvo?.fim ?? 0)
   // quanto sobrava quando pausou, para retomar de onde parou
-  const congeladoRef = useRef(0)
-  const faseRef = useRef(PARADO)
-  const roundRef = useRef(1)
+  const congeladoRef = useRef(salvo?.congelado ?? 0)
+  const faseRef = useRef(salvo?.fase ?? PARADO)
+  const roundRef = useRef(salvo?.round ?? 1)
+  const somPresoRef = useRef(false)
   // a próxima transição veio do botão Pular, não do relógio
   const puloRef = useRef(false)
   const travaTelaRef = useRef(null)
@@ -159,6 +180,8 @@ export default function Cronometro() {
    */
   const agendarSons = useCallback(
     (daFase, sobra) => {
+      // agendar com o áudio travado faria tudo soar atrasado quando ele abrisse
+      if (somPresoRef.current) return
       if (daFase === PREPARO || daFase === DESCANSO) {
         for (const s of [3, 2, 1]) {
           if (sobra - s > 0.05) sons.bip(sobra - s)
@@ -192,61 +215,102 @@ export default function Cronometro() {
    * saía. Cancelar só faz sentido quando o usuário pausa, pula ou zera.
    */
   const irPara = useCallback(
-    (novaFase, segundos, { limpar = false } = {}) => {
+    (e, { limpar = false } = {}) => {
       if (limpar) sons.cancelar()
-      faseRef.current = novaFase
-      setFase(novaFase)
-      fimRef.current = Date.now() + segundos * 1000
-      setRestante(segundos)
-      agendarSons(novaFase, segundos)
+      faseRef.current = e.fase
+      roundRef.current = e.round
+      fimRef.current = e.fim
+      setFase(e.fase)
+      setRound(e.round)
+      guardarTreino({ ...e, cfg, pausado: false })
+
+      const sobra = e.fase === FIM ? 0 : Math.max(0, (e.fim - Date.now()) / 1000)
+      setRestante(sobra)
+      if (e.fase !== FIM) agendarSons(e.fase, sobra)
     },
-    [agendarSons, sons],
+    [agendarSons, cfg, sons],
   )
 
   /*
-   * O que vem depois da fase que zerou. PREPARO → round 1. ROUND → descanso,
-   * ou o round seguinte quando não há descanso, ou o fim. DESCANSO → round.
+   * O que vem depois da fase que zerou (a ordem está em lib/cronometro.js).
    *
    * Aqui não se toca som: ele já foi agendado quando a fase começou. O que
    * sobra é a vibração, que não dá para marcar no relógio do áudio.
+   *
+   * A fase nova começa no instante em que a anterior ACABOU, não no do tique:
+   * com o celular bloqueado o tique pode vir minutos depois, e aí o treino
+   * alcança o relógio em vez de recomeçar atrasado.
    */
   const avancar = useCallback(() => {
-    const atual = faseRef.current
+    const agora = Date.now()
+    const atual = { fase: faseRef.current, round: roundRef.current, fim: fimRef.current }
     // pulou a fase: o som que estava marcado para o fim dela foi cancelado
     // junto, então o aviso da transição sai agora, na mão
     const pulou = puloRef.current
     puloRef.current = false
 
-    if (atual === PREPARO || atual === DESCANSO) {
+    const proxima = pulou ? seguinte(atual, cfg, agora) : alcancar(atual, cfg, agora)
+    // passou mais de uma fase dormindo: o que estava agendado não vale mais
+    const dormiu = !pulou && proxima.fim !== seguinte(atual, cfg, atual.fim).fim
+
+    if (atual.fase === ROUND) {
+      sons.vibrar([200, 80, 200])
+      // no último round quem encerra é o toque triplo
+      if (pulou) tocarFim(0, atual.round >= cfg.rounds)
+    } else {
       sons.vibrar([90, 60, 220])
       if (pulou) sons.tocar(SOM_INICIO)
-      irPara(ROUND, cfg.round)
-      return
     }
 
-    if (atual === ROUND) {
-      const ultimo = roundRef.current >= cfg.rounds
-      sons.vibrar([200, 80, 200])
-      // no pulo o som agendado foi cancelado: toca agora — no último round
-      // quem encerra é o toque triplo
-      if (pulou) tocarFim(0, ultimo)
+    irPara(proxima, { limpar: dormiu })
+  }, [cfg, irPara, sons, tocarFim])
 
-      if (ultimo) {
-        faseRef.current = FIM
-        setFase(FIM)
-        setRestante(0)
-        return
+  /* ------------------- voltar a um treino em andamento ------------------ */
+  /*
+   * A tela já nasce no ponto certo (ver `salvo`); falta o som. O navegador só
+   * libera o áudio depois de um toque NESTA página: quem veio de outra tela do
+   * app já tocou, quem recarregou ainda não — e aí o primeiro toque, em
+   * qualquer lugar, religa. Na captura, para vir antes do próprio botão.
+   */
+  const agendarRef = useRef(agendarSons)
+  useEffect(() => { agendarRef.current = agendarSons }, [agendarSons])
+  const sonsRef = useRef(sons)
+  useEffect(() => { sonsRef.current = sons }, [sons])
+  const pausadoRef = useRef(pausado)
+  useEffect(() => { pausadoRef.current = pausado }, [pausado])
+
+  useEffect(() => {
+    const religar = () => {
+      soltar()
+      somPresoRef.current = false
+      setSomPreso(false)
+      sonsRef.current.despertar()
+      sonsRef.current.cancelar()
+      const f = faseRef.current
+      if (f !== PARADO && f !== FIM && !pausadoRef.current) {
+        agendarRef.current(f, Math.max(0, (fimRef.current - Date.now()) / 1000))
       }
-
-      roundRef.current += 1
-      setRound(roundRef.current)
-
-      // sem descanso configurado entra uma preparação curta: todo round
-      // começa com a contagem de 3 segundos
-      if (cfg.descanso > 0) irPara(DESCANSO, cfg.descanso)
-      else irPara(PREPARO, 3)
     }
-  }, [cfg.descanso, cfg.round, cfg.rounds, irPara, sons, tocarFim])
+    const soltar = () => {
+      window.removeEventListener('click', religar, true)
+      window.removeEventListener('keydown', religar, true)
+    }
+
+    if (salvo && salvo.fase !== FIM) {
+      if (navigator.userActivation?.hasBeenActive) religar()
+      else {
+        somPresoRef.current = true
+        setSomPreso(true)
+        window.addEventListener('click', religar, true)
+        window.addEventListener('keydown', religar, true)
+      }
+    }
+    return () => {
+      soltar()
+      // saiu da tela: sem isto, na volta cada aviso tocaria em dobro
+      sonsRef.current.cancelar()
+    }
+  }, [salvo])
 
   /* ----------------------------- o tique -------------------------------- */
   useEffect(() => {
@@ -472,30 +536,35 @@ export default function Cronometro() {
   /* ------------------------------ comandos ------------------------------ */
   function iniciar() {
     sons.despertar()          // primeiro gesto: é aqui que o áudio é liberado
-    roundRef.current = 1
-    setRound(1)
     setPausado(false)
     puloRef.current = false
     // a preparação do ciclo pode ser mais longa que 3s (tempo de subir no
     // tatame); a contagem em si continua sendo dos 3 últimos segundos
-    irPara(PREPARO, Math.max(3, Number(cfg.preparo) || 3), { limpar: true })
+    const preparo = Math.max(3, Number(cfg.preparo) || 3)
+    irPara({ fase: PREPARO, round: 1, fim: Date.now() + preparo * 1000 }, { limpar: true })
   }
 
   function alternarPausa() {
+    const guardar = (extra) =>
+      guardarTreino({ fase: faseRef.current, round: roundRef.current, fim: fimRef.current, cfg, ...extra })
+
     if (pausado) {
       fimRef.current = Date.now() + congeladoRef.current * 1000
       setPausado(false)
+      guardar({ pausado: false })
       // reagenda só o que sobrava da fase
       agendarSons(faseRef.current, congeladoRef.current)
     } else {
       congeladoRef.current = Math.max(0, (fimRef.current - Date.now()) / 1000)
       sons.cancelar()
       setPausado(true)
+      guardar({ pausado: true, congelado: congeladoRef.current })
     }
   }
 
   function zerar() {
     sons.cancelar()
+    esquecerTreino()
     faseRef.current = PARADO
     roundRef.current = 1
     puloRef.current = false
@@ -577,6 +646,12 @@ export default function Cronometro() {
           display:none faria o navegador parar de pintar o vídeo. */}
       <canvas ref={canvasRef} width={520} height={270} className="crono-fonte" />
       <video ref={videoRef} muted playsInline className="crono-fonte" />
+
+      {somPreso && som && rodando && (
+        <Alert tom="info" icon={Volume2}>
+          O treino continuou contando. Toque em qualquer lugar para o som voltar.
+        </Alert>
+      )}
 
       {/* -------------------------- o palco ------------------------------- */}
       <Card className={`crono-palco${contando ? ' contando' : ''}`} style={{ '--fase': info.cor }}>
