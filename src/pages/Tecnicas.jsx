@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import {
   AlertTriangle,
   BookOpen,
@@ -35,7 +36,6 @@ import {
   Input,
   Loading,
   Modal,
-  Segmented,
   Select,
   TableWrap,
   Textarea,
@@ -62,7 +62,9 @@ export default function Tecnicas() {
   const [lista, setLista] = useState([])
   const [carregando, setCarregando] = useState(true)
   const [salvando, setSalvando] = useState(false)
-  const [aba, setAba] = useState('TECNICA')
+  // o submenu: /tecnicas (todos) e /tecnicas/<etapa>, com a etapa em minúsculas
+  const { secao } = useParams()
+  const aba = ETAPAS_TREINO.find((e) => e.valor.toLowerCase() === secao)?.valor ?? 'TODOS'
   const [busca, setBusca] = useState('')
   const [modal, setModal] = useState(null) // 'nova' | registro
   const [form, setForm] = useState(VAZIO)
@@ -270,17 +272,6 @@ export default function Tecnicas() {
       <>
       <Card className="card-pad">
         <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-          <Segmented
-            value={aba}
-            onChange={setAba}
-            options={[
-              { valor: 'TODOS', label: `Todos (${numero(lista.length)})` },
-              ...ETAPAS_TREINO.map((e) => ({
-                valor: e.valor,
-                label: `${e.label} (${numero(contagem[e.valor] ?? 0)})`,
-              })),
-            ]}
-          />
           <div className="input-icon" style={{ flex: 1, minWidth: 200 }}>
             <Search size={16} />
             <input

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import {
   CalendarCheck,
   CalendarPlus,
@@ -18,7 +19,7 @@ import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import { DIAS_SEMANA, EXPERIENCIA_MAP, STATUS_EXPERIMENTAL, TIPO_TREINO_MAP } from '../lib/constants'
 import { hora, hojeISO, linkWhatsapp, numero, primeiroNome, telefone as fmtTel } from '../lib/format'
-import { Badge, Button, Card, Empty, Loading, Segmented, Stat } from '../components/ui'
+import { Badge, Button, Card, Empty, Loading, Stat } from '../components/ui'
 
 /*
  * Aulas experimentais — o que chegou pela vitrine pública.
@@ -30,11 +31,8 @@ import { Badge, Button, Card, Empty, Loading, Segmented, Stat } from '../compone
  * A lista agrupa por DIA, que é como a recepção pensa: "quem vem hoje?".
  */
 
-const ABAS = [
-  { valor: 'PROXIMAS', label: 'Próximas' },
-  { valor: 'PENDENTES', label: 'Aguardando' },
-  { valor: 'HISTORICO', label: 'Histórico' },
-]
+// o submenu: /experimentais (próximas), /experimentais/aguardando e /experimentais/historico
+const SECOES = { aguardando: 'PENDENTES', historico: 'HISTORICO' }
 
 const doisDig = (n) => String(n).padStart(2, '0')
 
@@ -75,7 +73,8 @@ export default function Experimentais() {
   const { sucesso, erro: toastErro } = useToast()
   const confirmar = useConfirm()
 
-  const [aba, setAba] = useState('PROXIMAS')
+  const { secao } = useParams()
+  const aba = SECOES[secao] ?? 'PROXIMAS'
   const [busca, setBusca] = useState('')
   const [lista, setLista] = useState([])
   const [carregando, setCarregando] = useState(true)
@@ -215,7 +214,6 @@ export default function Experimentais() {
           </div>
 
           <div className="row">
-            <Segmented value={aba} onChange={setAba} options={ABAS} />
             <div className="input-icon" style={{ flex: 1, minWidth: 200, maxWidth: 320 }}>
               <Search size={16} />
               <input

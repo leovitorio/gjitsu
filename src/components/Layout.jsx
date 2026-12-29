@@ -40,7 +40,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
-import { EQUIPE, ROLE_INFO, quemPode } from '../lib/constants'
+import { EQUIPE, ETAPAS_TREINO, ROLE_INFO, quemPode } from '../lib/constants'
 import { Avatar, Badge, SelectMenu } from './ui'
 import Logo from './Logo'
 import AvisosPopup from './AvisosPopup'
@@ -84,7 +84,17 @@ const NAV = [
     roles: ['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR', 'INSTRUTOR'],
     grupo: 'aulas',
   },
-  { to: '/tecnicas', label: 'Técnicas', icon: BookOpen, roles: EQUIPE, grupo: 'aulas' },
+  {
+    to: '/tecnicas',
+    label: 'Técnicas',
+    icon: BookOpen,
+    roles: EQUIPE,
+    grupo: 'aulas',
+    sub: [
+      { to: '/tecnicas', label: 'Todos' },
+      ...ETAPAS_TREINO.map((e) => ({ to: `/tecnicas/${e.valor.toLowerCase()}`, label: e.label })),
+    ],
+  },
   // a contabilização das aulas dadas, para pagamento: de quem dá aula
   {
     to: '/checkin-class',
@@ -92,6 +102,11 @@ const NAV = [
     icon: ClipboardCheck,
     roles: ['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR'],
     grupo: 'aulas',
+    sub: [
+      { to: '/checkin-class', label: 'Minhas aulas' },
+      { to: '/checkin-class/aprovar', label: 'Aprovar', roles: quemPode('aprovarAulaDada') },
+      { to: '/checkin-class/folha', label: 'Folha e valores', roles: quemPode('gerenciarValorAula') },
+    ],
   },
   {
     to: '/presencas',
@@ -99,6 +114,11 @@ const NAV = [
     icon: ClipboardCheck,
     roles: ['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR', 'INSTRUTOR'],
     grupo: 'aulas',
+    sub: [
+      { to: '/presencas', label: 'Pendentes' },
+      { to: '/presencas/aprovadas', label: 'Aprovadas' },
+      { to: '/presencas/todas', label: 'Todas' },
+    ],
   },
 
   {
@@ -109,12 +129,44 @@ const NAV = [
     grupo: 'pessoas',
   },
   // a matriz de check-ins por grau e quem está perto de graduar
-  { to: '/graduacao', label: 'Graduação', icon: Award, roles: EQUIPE, grupo: 'pessoas' },
+  {
+    to: '/graduacao',
+    label: 'Graduação',
+    icon: Award,
+    roles: EQUIPE,
+    grupo: 'pessoas',
+    sub: [
+      { to: '/graduacao', label: 'Progresso dos alunos' },
+      { to: '/graduacao/matriz', label: 'Matriz de graduação' },
+    ],
+  },
   // quem participa da academia (o endereço segue /usuarios: links salvos continuam valendo)
   { to: '/usuarios', label: 'Integrantes', icon: Users, roles: ['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR'], grupo: 'pessoas' },
-  { to: '/convites', label: 'Convites', icon: Ticket, roles: ['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR'], grupo: 'pessoas' },
+  {
+    to: '/convites',
+    label: 'Convites',
+    icon: Ticket,
+    roles: ['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR'],
+    grupo: 'pessoas',
+    sub: [
+      { to: '/convites', label: 'Solicitações' },
+      { to: '/convites/links', label: 'Links' },
+      { to: '/convites/historico', label: 'Histórico' },
+    ],
+  },
   // os pedidos da vitrine: quem ainda vai virar aluno
-  { to: '/experimentais', label: 'Aulas experimentais', icon: CalendarPlus, roles: EQUIPE, grupo: 'pessoas' },
+  {
+    to: '/experimentais',
+    label: 'Aulas experimentais',
+    icon: CalendarPlus,
+    roles: EQUIPE,
+    grupo: 'pessoas',
+    sub: [
+      { to: '/experimentais', label: 'Próximas' },
+      { to: '/experimentais/aguardando', label: 'Aguardando' },
+      { to: '/experimentais/historico', label: 'Histórico' },
+    ],
+  },
 
   { to: '/mensalidades', label: 'Mensalidades', icon: DollarSign, roles: quemPode('verFinanceiro'), grupo: 'financeiro' },
   {
@@ -123,7 +175,6 @@ const NAV = [
     icon: Wallet,
     roles: quemPode('verFinanceiro'),
     grupo: 'financeiro',
-    // sempre abertos: no celular o menu fecha ao tocar, e recolhidos sumiriam
     sub: [
       { to: '/caixa', label: 'Movimento' },
       { to: '/caixa/custos-fixos', label: 'Custos fixos' },
@@ -133,8 +184,31 @@ const NAV = [
   { to: '/planos', label: 'Planos', icon: BadgeDollarSign, roles: quemPode('verFinanceiro'), grupo: 'financeiro' },
 
   // todo integrante reserva; publicar e tratar pedidos é da direção, dentro da tela
-  { to: '/loja', label: 'Loja', icon: ShoppingBag, roles: null, grupo: 'academia' },
-  { to: '/avisos', label: 'Avisos', icon: Megaphone, roles: quemPode('publicarAviso'), grupo: 'academia' },
+  {
+    to: '/loja',
+    label: 'Loja',
+    icon: ShoppingBag,
+    roles: null,
+    grupo: 'academia',
+    sub: [
+      { to: '/loja', label: 'Produtos à venda' },
+      { to: '/loja/meus-pedidos', label: 'Meus pedidos' },
+      { to: '/loja/gerenciar', label: 'Gerenciar produtos', roles: quemPode('gerenciarLoja') },
+      { to: '/loja/pedidos', label: 'Pedidos', roles: quemPode('gerenciarLoja') },
+    ],
+  },
+  {
+    to: '/avisos',
+    label: 'Avisos',
+    icon: Megaphone,
+    roles: quemPode('publicarAviso'),
+    grupo: 'academia',
+    sub: [
+      { to: '/avisos', label: 'No ar' },
+      { to: '/avisos/programados', label: 'Programados' },
+      { to: '/avisos/encerrados', label: 'Encerrados' },
+    ],
+  },
   // configuração: mexe-se pouco, por isso no fim
   {
     to: '/filiais',
@@ -150,7 +224,17 @@ const NAV = [
   { to: '/catracas', label: 'Catracas', icon: DoorOpen, roles: ['ADM', 'MESTRE_ADM', 'MESTRE'], grupo: 'academia' },
 
   { to: '/vitrine', label: 'Vitrine de academias', icon: Store, roles: null, grupo: 'comunidade' },
-  { to: '/marketplace', label: 'Marketplace', icon: Tag, roles: null, grupo: 'comunidade' },
+  {
+    to: '/marketplace',
+    label: 'Marketplace',
+    icon: Tag,
+    roles: null,
+    grupo: 'comunidade',
+    sub: [
+      { to: '/marketplace', label: 'Explorar' },
+      { to: '/marketplace/meus', label: 'Meus anúncios' },
+    ],
+  },
   // público; publicar é da direção e do professor, dentro da própria página
   { to: '/treino-livre', label: 'Treino livre', icon: Handshake, roles: null, grupo: 'comunidade' },
   { to: '/mapa', label: 'Mapa de unidades', icon: MapPinned, roles: null, grupo: 'comunidade' },
@@ -171,7 +255,12 @@ const NAV_MOBILE_EQUIPE = ['/', '/checkin', '/horarios', '/alunos', '/perfil']
 const NAV_MOBILE_ALUNO = ['/', '/checkin', '/cronometro', '/loja', '/perfil']
 
 function itensVisiveis(role, podeCriarAcademia) {
-  return NAV.filter((i) => !i.roles || i.roles.includes(role) || (i.criador && podeCriarAcademia))
+  return NAV.filter((i) => !i.roles || i.roles.includes(role) || (i.criador && podeCriarAcademia)).map((i) => {
+    if (!i.sub) return i
+    // submenu de um item só não ajuda ninguém: repete o próprio pai
+    const sub = i.sub.filter((s) => !s.roles || s.roles.includes(role))
+    return { ...i, sub: sub.length > 1 ? sub : undefined }
+  })
 }
 
 /*
@@ -222,6 +311,8 @@ export default function Layout() {
   const { papel, podeCriarAcademia } = useAcademia()
   const [aberto, setAberto] = useState(false)
   const [menuUsuario, setMenuUsuario] = useState(false)
+  // submenus abertos ou fechados na setinha; sem escolha, só o da tela atual abre
+  const [subs, setSubs] = useState({})
   const [verAlertas, setVerAlertas] = useState(false)
   const [tema, alternarTema] = useTema()
   const { disponivel: podeInstalar, instalar } = useInstalar()
@@ -231,6 +322,7 @@ export default function Layout() {
   useEffect(() => {
     setAberto(false)
     setMenuUsuario(false)
+    setSubs({})
   }, [location.pathname])
 
   // o menu segue o papel na academia carregada; sem nenhuma, o do perfil
@@ -240,7 +332,7 @@ export default function Layout() {
     .map((to) => itens.find((i) => i.to === to))
     .filter(Boolean)
   const secoes = GRUPOS.map((g) => ({ ...g, itens: itens.filter((i) => i.grupo === g.id) })).filter((g) => g.itens.length)
-  const itemAtual = itens.find((i) => (i.fim ? i.to === location.pathname : location.pathname.startsWith(i.to)))
+  const itemAtual = itens.find((i) => (i.fim ? i.to === location.pathname : location.pathname === i.to || location.pathname.startsWith(`${i.to}/`)))
   const subAtual = itemAtual?.sub?.find((s) => s.to === location.pathname)
   const tituloPagina = subAtual ? `${itemAtual.label} · ${subAtual.label}` : itemAtual?.label
   const infoRole = ROLE_INFO[papelAtual] ?? {}
@@ -267,13 +359,27 @@ export default function Layout() {
                   {g.fora && <ArrowUpRight size={12} />}
                 </span>
               )}
-              {g.itens.map(({ to, label, icon: Icon, fim, sub }) => (
-                <Fragment key={to}>
+              {g.itens.map(({ to, label, icon: Icon, fim, sub }) => {
+                const subAberto = subs[to] ?? itemAtual?.to === to
+                return (
+                <div key={to} className="nav-bloco">
                   <NavLink to={to} end={fim} className={({ isActive }) => `nav-item${sub ? ' nav-pai' : ''}${isActive ? ' active' : ''}`}>
                     <Icon size={18} />
                     {label}
                   </NavLink>
+                  {/* fora do link: no celular, abrir o submenu não pode navegar e fechar o menu */}
                   {sub && (
+                    <button
+                      type="button"
+                      className="nav-seta"
+                      aria-expanded={subAberto}
+                      aria-label={`${subAberto ? 'Fechar' : 'Abrir'} o submenu de ${label}`}
+                      onClick={() => setSubs((s) => ({ ...s, [to]: !subAberto }))}
+                    >
+                      <ChevronDown size={15} style={{ transform: subAberto ? 'rotate(180deg)' : 'none', transition: 'transform .18s' }} />
+                    </button>
+                  )}
+                  {sub && subAberto && (
                     <div className="nav-sub">
                       {sub.map((s) => (
                         <NavLink key={s.to} to={s.to} end className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
@@ -282,8 +388,9 @@ export default function Layout() {
                       ))}
                     </div>
                   )}
-                </Fragment>
-              ))}
+                </div>
+                )
+              })}
             </Fragment>
           ))}
         </nav>

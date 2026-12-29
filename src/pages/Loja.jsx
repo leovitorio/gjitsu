@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   Check,
   MessageCircle,
@@ -77,6 +77,10 @@ function SeloEstoque({ estoque }) {
   return <Badge>{numero(estoque)} em estoque</Badge>
 }
 
+// o submenu: /loja (à venda), /loja/meus-pedidos e, para a direção, /loja/gerenciar e /loja/pedidos
+const SECOES = { 'meus-pedidos': 'meus', gerenciar: 'gerir', pedidos: 'pedidos' }
+const SO_GESTOR = ['gerir', 'pedidos']
+
 export default function Loja() {
   const { profile } = useAuth()
   const { academiaId, academia, pode } = useAcademia()
@@ -84,7 +88,11 @@ export default function Loja() {
   const confirmar = useConfirm()
   const gestor = pode('gerenciarLoja')
 
-  const [aba, setAba] = useState('vitrine')
+  const navigate = useNavigate()
+  const { secao } = useParams()
+  const pedida = SECOES[secao] ?? 'vitrine'
+  // quem não é da direção (ou trocou de academia) cai nos produtos à venda
+  const aba = !gestor && SO_GESTOR.includes(pedida) ? 'vitrine' : pedida
   const [produtos, setProdutos] = useState([])
   const [meus, setMeus] = useState([])
   const [todos, setTodos] = useState([])
@@ -138,11 +146,6 @@ export default function Loja() {
 
   useEffect(() => { carregar() }, [carregar])
 
-  // trocou para uma academia onde não é da direção: as abas de gestão somem
-  useEffect(() => {
-    if (!gestor && (aba === 'gerir' || aba === 'pedidos')) setAba('vitrine')
-  }, [gestor, aba])
-
   const aVenda = useMemo(() => produtos.filter((p) => p.ativo), [produtos])
 
   const vitrine = useMemo(() => {
@@ -160,17 +163,6 @@ export default function Loja() {
   const emAberto = (x) => x.status === 'PENDENTE' || x.status === 'CONFIRMADO'
   const abertos = todos.filter(emAberto)
   const pedidosFiltrados = todos.filter((x) => (filtroPedidos === 'ABERTOS' ? emAberto(x) : x.status === filtroPedidos))
-
-  const abas = [
-    { valor: 'vitrine', label: 'Produtos à venda' },
-    { valor: 'meus', label: `Meus pedidos${meus.length ? ` (${meus.length})` : ''}` },
-    ...(gestor
-      ? [
-          { valor: 'gerir', label: 'Gerenciar produtos' },
-          { valor: 'pedidos', label: `Pedidos${abertos.length ? ` (${abertos.length})` : ''}` },
-        ]
-      : []),
-  ]
 
   async function cancelarMeu(x) {
     const ok = await confirmar({
@@ -277,8 +269,6 @@ export default function Loja() {
               />
             </div>
           )}
-
-          <Segmented value={aba} onChange={setAba} options={abas} />
 
           {carregando ? (
             <Loading texto="Abrindo a loja…" altura={300} />
@@ -505,7 +495,7 @@ export default function Loja() {
       <DetalheProduto
         produto={aberto}
         onClose={() => setAberto(null)}
-        onPedido={() => { setAberto(null); setAba('meus'); carregar() }}
+        onPedido={() => { setAberto(null); navigate('/loja/meus-pedidos'); carregar() }}
       />
 
       {form && (

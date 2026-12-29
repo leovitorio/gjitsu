@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import {
   BadgeCheck,
   CalendarCheck,
@@ -28,7 +29,6 @@ import {
   Card,
   Empty,
   Loading,
-  Segmented,
   Stat,
 } from '../components/ui'
 
@@ -50,12 +50,16 @@ function desdeISO(dias) {
   return d.toISOString().slice(0, 10)
 }
 
+// o submenu: /presencas (pendentes), /presencas/aprovadas e /presencas/todas
+const SECOES = { aprovadas: 'APROVADAS', todas: 'TODAS' }
+
 export default function Presencas() {
   const { academiaId, academia, pode } = useAcademia()
   const { sucesso, erro: toastErro } = useToast()
   const confirmar = useConfirm()
 
-  const [aba, setAba] = useState('PENDENTES')
+  const { secao } = useParams()
+  const aba = SECOES[secao] ?? 'PENDENTES'
   const [busca, setBusca] = useState('')
   const [linhas, setLinhas] = useState([])
   const [carregando, setCarregando] = useState(true)
@@ -230,15 +234,6 @@ export default function Presencas() {
           )}
 
           <div className="row">
-            <Segmented
-              value={aba}
-              onChange={setAba}
-              options={[
-                { valor: 'PENDENTES', label: 'Pendentes' },
-                { valor: 'APROVADAS', label: 'Aprovadas' },
-                { valor: 'TODAS', label: 'Todas' },
-              ]}
-            />
             <div className="input-icon" style={{ flex: 1, minWidth: 200, maxWidth: 320 }}>
               <Search size={16} />
               <input

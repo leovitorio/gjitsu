@@ -98,7 +98,7 @@ export default function App() {
         <Route path="/mapa" element={<Mapa />} />
         <Route path="/vitrine" element={<Vitrine />} />
         <Route path="/vitrine/:slug" element={<Vitrine />} />
-        <Route path="/marketplace" element={<Marketplace />} />
+        <Route path="/marketplace/:secao?" element={<Marketplace />} />
         <Route path="/treino-livre" element={<TreinoLivre />} />
         {/*
           O cronômetro é PÚBLICO: é uma ferramenta de tatame que não lê nem
@@ -126,7 +126,7 @@ export default function App() {
       <Route path="/vitrine" element={<Vitrine />} />
       <Route path="/vitrine/:slug" element={<Vitrine />} />
       {/* o marketplace também é público: logado, ganha "Anunciar" e "Meus anúncios" */}
-      <Route path="/marketplace" element={<Marketplace />} />
+      <Route path="/marketplace/:secao?" element={<Marketplace />} />
       {/* o treino livre também: a direção e o professor ganham "Publicar" (a RLS repete) */}
       <Route path="/treino-livre" element={<TreinoLivre />} />
       <Route path="/privacidade" element={<Privacidade />} />
@@ -167,7 +167,7 @@ export default function App() {
         {/* matriz de graduação e progresso: da equipe (o aluno vê o próprio
             progresso no Painel; a função do banco repete a regra) */}
         <Route
-          path="graduacao"
+          path="graduacao/:secao?"
           element={
             <Protegida roles={EQUIPE}>
               <Graduacao />
@@ -177,7 +177,7 @@ export default function App() {
         {/* o acervo é ferramenta de quem dá aula (inclusive o instrutor, que
             planeja); para o aluno, o conteúdo chega pelo planejamento */}
         <Route
-          path="tecnicas"
+          path="tecnicas/:secao?"
           element={
             <Protegida roles={EQUIPE}>
               <Tecnicas />
@@ -196,7 +196,7 @@ export default function App() {
         {/* a aula DADA, para ser paga: quem dá aula registra, o Mestre ADM
             aprova (a função do banco repete a regra) */}
         <Route
-          path="checkin-class"
+          path="checkin-class/:secao?"
           element={
             <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR']}>
               <CheckinClass />
@@ -208,11 +208,11 @@ export default function App() {
         <Route path="cronometro" element={<Cronometro />} />
         {/* a loja é de todo integrante; as abas de gestão aparecem só para a
             direção (gerenciarLoja), e a RLS repete a regra */}
-        <Route path="loja" element={<Loja />} />
+        <Route path="loja/:secao?" element={<Loja />} />
         {/* conferência do que os alunos marcaram. O instrutor acompanha; quem
             aprova e exclui é professor para cima (a RLS é que garante) */}
         <Route
-          path="presencas"
+          path="presencas/:secao?"
           element={
             <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR', 'INSTRUTOR']}>
               <Presencas />
@@ -222,7 +222,7 @@ export default function App() {
         {/* os pedidos que chegam pela vitrine: dado de contato de quem ainda
             não é aluno, então é da equipe (a RLS repete a regra) */}
         <Route
-          path="experimentais"
+          path="experimentais/:secao?"
           element={
             <Protegida roles={EQUIPE}>
               <Experimentais />
@@ -275,7 +275,7 @@ export default function App() {
           }
         />
         <Route
-          path="convites"
+          path="convites/:secao?"
           element={
             <Protegida roles={['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR']}>
               <Convites />
@@ -285,7 +285,7 @@ export default function App() {
         {/* avisos em pop-up com confirmação de leitura: publicar é da direção
             (a policy repete a regra) */}
         <Route
-          path="avisos"
+          path="avisos/:secao?"
           element={
             <Protegida roles={quemPode('publicarAviso')}>
               <Avisos />

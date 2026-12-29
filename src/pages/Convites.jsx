@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import {
   Check,
   CheckCheck,
@@ -36,7 +37,6 @@ import {
   Input,
   Loading,
   Modal,
-  Segmented,
   Select,
   Stat,
   StatusBadge,
@@ -45,6 +45,9 @@ import {
 
 import { copiarTexto, enderecoBase, linkConvite, linkSoLocal } from '../lib/convite'
 
+// o submenu: /convites (solicitações), /convites/links e /convites/historico
+const SECOES = ['links', 'historico']
+
 export default function Convites() {
   const { profile } = useAuth()
   // papel e permissões da academia carregada
@@ -52,7 +55,8 @@ export default function Convites() {
   const { sucesso, erro: toastErro, info } = useToast()
   const confirmar = useConfirm()
 
-  const [aba, setAba] = useState('solicitacoes')
+  const { secao } = useParams()
+  const aba = SECOES.includes(secao) ? secao : 'solicitacoes'
   const [links, setLinks] = useState([])
   const [solicitacoes, setSolicitacoes] = useState([])
   const [filiais, setFiliais] = useState([])
@@ -279,16 +283,6 @@ export default function Convites() {
         <Stat label="Links ativos" value={numero(links.filter((l) => l.status === 'ATIVO').length)} icon={Link2} tom="accent" />
         <Stat label="Usos dos links" value={numero(links.reduce((s, l) => s + (l.usos ?? 0), 0))} icon={Users} tom="info" />
       </div>
-
-      <Segmented
-        value={aba}
-        onChange={setAba}
-        options={[
-          { valor: 'solicitacoes', label: `Solicitações (${pendentes.length})` },
-          { valor: 'links', label: `Links (${links.length})` },
-          { valor: 'historico', label: `Histórico (${decididas.length})` },
-        ]}
-      />
 
       {/* --------------------------- solicitações --------------------------- */}
       {aba === 'solicitacoes' && (
@@ -588,7 +582,7 @@ export default function Convites() {
               value={linkConvite(gerado.token)}
               onFocus={(e) => e.target.select()}
               onClick={(e) => e.target.select()}
-              hint="Quem abrir cria a conta (ou entra) e solicita participação — você aprova na aba Solicitações."
+              hint="Quem abrir cria a conta (ou entra) e solicita participação — você aprova em Convites → Solicitações."
             />
             <div className="row-tight" style={{ flexWrap: 'wrap' }}>
               <a

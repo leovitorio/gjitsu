@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   Check,
   Gift,
@@ -76,7 +76,11 @@ export default function Marketplace() {
   const { sucesso, erro: toastErro } = useToast()
   const confirmar = useConfirm()
 
-  const [modo, setModo] = useState('explorar')
+  // /marketplace e /marketplace/meus. As abas continuam aqui, além do submenu do
+  // painel: esta página é pública e abre sem a barra lateral.
+  const navigate = useNavigate()
+  const modo = useParams().secao === 'meus' ? 'meus' : 'explorar'
+  const setModo = (m) => navigate(m === 'meus' ? '/marketplace/meus' : '/marketplace')
   const [itens, setItens] = useState([])
   const [meus, setMeus] = useState([])
   const [carregando, setCarregando] = useState(true)

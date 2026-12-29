@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import {
   BellRing,
   CalendarClock,
@@ -33,7 +34,6 @@ import {
   Input,
   Loading,
   Modal,
-  Segmented,
   Select,
   Stat,
   Switch,
@@ -65,9 +65,6 @@ const DURACOES = [
   { dias: 30, label: '1 mês' },
   { dias: 90, label: '3 meses' },
 ]
-
-const ABAS = ['NO_AR', 'PROGRAMADOS', 'ENCERRADOS']
-const ROTULO_ABA = { NO_AR: 'No ar', PROGRAMADOS: 'Programados', ENCERRADOS: 'Encerrados' }
 
 /** Em que pé o aviso está hoje — decide a aba e o selo. */
 function situacao(a) {
@@ -127,7 +124,9 @@ export default function Avisos() {
   const [lista, setLista] = useState([])
   const [filiais, setFiliais] = useState([])
   const [carregando, setCarregando] = useState(true)
-  const [aba, setAba] = useState('NO_AR')
+  // o submenu: /avisos (no ar), /avisos/programados e /avisos/encerrados
+  const { secao } = useParams()
+  const aba = { programados: 'PROGRAMADOS', encerrados: 'ENCERRADOS' }[secao] ?? 'NO_AR'
   const [form, setForm] = useState(null)
   const [salvando, setSalvando] = useState(false)
   const [vendo, setVendo] = useState(null)
@@ -327,12 +326,6 @@ export default function Avisos() {
             <Stat label="Programados" value={numero(contagem.PROGRAMADOS)} icon={CalendarClock} tom="info" />
             <Stat label="Confirmações dos avisos no ar" value={numero(confirmacoesNoAr)} icon={BellRing} tom="brand" />
           </div>
-
-          <Segmented
-            value={aba}
-            onChange={setAba}
-            options={ABAS.map((v) => ({ valor: v, label: `${ROTULO_ABA[v]} (${contagem[v]})` }))}
-          />
 
           {carregando ? (
             <Loading texto="Carregando avisos…" altura={280} />

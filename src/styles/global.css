@@ -238,6 +238,23 @@ h3 { font-size: 1.05rem; }
 .nav-item.nav-pai.active { background: none; }
 .nav-item.nav-pai.active:hover { background: var(--surface-2); }
 .nav-item.nav-pai.active::before { display: none; }
+.nav-bloco { position: relative; }
+.nav-item.nav-pai { padding-right: 44px; }
+.nav-seta {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: var(--r);
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.nav-seta:hover { color: var(--text); }
 .nav-sub {
   display: flex;
   flex-direction: column;

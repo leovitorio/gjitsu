@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
 import { Award, CheckCircle2, Clock, Save, Search, Sparkles, TrendingUp } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
 import { useAcademia } from '../lib/academia'
@@ -44,7 +45,10 @@ const FILTROS = [
 
 export default function Graduacao() {
   const { academiaId, pode } = useAcademia()
-  const [aba, setAba] = useState('progresso')
+  const navigate = useNavigate()
+  // o submenu: /graduacao (progresso dos alunos) e /graduacao/matriz
+  const { secao } = useParams()
+  const aba = secao === 'matriz' ? 'matriz' : 'progresso'
 
   return (
     <div className="page">
@@ -53,16 +57,8 @@ export default function Graduacao() {
         <EscolhaAcademia acao="ver a graduação" />
       ) : (
         <>
-          <Segmented
-            value={aba}
-            onChange={setAba}
-            options={[
-              { valor: 'progresso', label: 'Progresso dos alunos' },
-              { valor: 'matriz', label: 'Matriz de graduação' },
-            ]}
-          />
           {aba === 'progresso' ? (
-            <AbaProgresso academiaId={academiaId} irParaMatriz={() => setAba('matriz')} />
+            <AbaProgresso academiaId={academiaId} irParaMatriz={() => navigate('/graduacao/matriz')} />
           ) : (
             <AbaMatriz academiaId={academiaId} podeEditar={pode('gerenciarMatrizGraduacao')} />
           )}

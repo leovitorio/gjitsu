@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import {
   BadgeDollarSign,
   Check,
@@ -70,7 +71,11 @@ export default function CheckinClass() {
   const podeAprovar = pode('aprovarAulaDada')
   const podeValores = pode('gerenciarValorAula')
 
-  const [aba, setAba] = useState('registrar')
+  // o submenu: /checkin-class, /checkin-class/aprovar e /checkin-class/folha. Quem
+  // não tem a permissão e digita o endereço cai nas próprias aulas.
+  const { secao } = useParams()
+  const aba =
+    secao === 'aprovar' && podeAprovar ? 'aprovar' : secao === 'folha' && podeValores ? 'folha' : 'registrar'
   const [mes, setMes] = useState(MES_ATUAL)
   const [carregando, setCarregando] = useState(true)
   const [salvando, setSalvando] = useState(false)
@@ -478,12 +483,6 @@ export default function CheckinClass() {
     }
   }, [minhas])
 
-  const abas = [
-    { valor: 'registrar', label: 'Minhas aulas' },
-    ...(podeAprovar ? [{ valor: 'aprovar', label: `Aprovar${pendentes.length ? ` (${pendentes.length})` : ''}` }] : []),
-    ...(podeValores ? [{ valor: 'folha', label: 'Folha e valores' }] : []),
-  ]
-
   const alternar = (id) =>
     setMarcadas((s) => {
       const n = new Set(s)
@@ -515,16 +514,6 @@ export default function CheckinClass() {
         <Stat label="Aguardando aprovação" value={moeda(meuResumo.pendente)} icon={Clock} tom="warn" />
         <Stat label="Aprovado" value={moeda(meuResumo.aprovado)} icon={Check} tom="ok" foot="O que a academia tem a pagar" />
         <Stat label="Já pago" value={moeda(meuResumo.pago)} icon={Wallet} tom="info" />
-      </div>
-
-      <div className="row">
-        <div className="segmented">
-          {abas.map((a) => (
-            <button key={a.valor} className={aba === a.valor ? 'active' : ''} onClick={() => setAba(a.valor)}>
-              {a.label}
-            </button>
-          ))}
-        </div>
       </div>
 
       {carregando ? (
