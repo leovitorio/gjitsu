@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase, traduzErro } from './supabase'
+import { soltarAparelho } from './notificacoes'
 import { pode as podeAcao, TERMOS_VERSAO } from './constants'
 
 const AuthContext = createContext(null)
@@ -148,6 +149,8 @@ export function AuthProvider({ children }) {
   }, [carregarPerfil])
 
   const sair = useCallback(async () => {
+    // antes do signOut: retirar o aparelho do servidor exige estar logado
+    await soltarAparelho()
     await supabase.auth.signOut()
     setProfile(null)
     setSession(null)

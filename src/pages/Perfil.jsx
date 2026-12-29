@@ -5,6 +5,7 @@ import MinhaUnidade from '../components/MinhaUnidade'
 import MeusDependentes from '../components/MeusDependentes'
 import MeusFeedbacks from '../components/MeusFeedbacks'
 import TempoDeTreino from '../components/TempoDeTreino'
+import NotificacoesCard from '../components/NotificacoesCard'
 import PrivacidadeCard from '../components/PrivacidadeCard'
 import { supabase, traduzErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
@@ -419,6 +420,8 @@ export default function Perfil() {
         </Card>
 
         <div className="col">
+          <NotificacoesCard />
+
           <Card>
             <CardHead title="Segurança" subtitle="Alterar a senha de acesso" />
             <form className="card-body" onSubmit={trocarSenha}>

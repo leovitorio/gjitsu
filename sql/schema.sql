@@ -24,6 +24,7 @@
 --   11. Storage (buckets e policies das fotos)
 --   12. LGPD (consentimento, dado sensível, direitos do titular, retenção)
 --   13. Trava do check-in por inadimplência
+--   14. Notificações no celular (push)
 -- ============================================================================
 
 
@@ -11984,6 +11985,8 @@ begin
   delete from public.anuncios      where user_id   = any(v_ids);
   delete from public.solicitacoes  where user_id   = any(v_ids);
   delete from public.feedbacks     where aluno_id  = any(v_ids);
+  delete from public.push_inscricoes   where user_id = any(v_ids);
+  delete from public.notificacoes_fila where user_id = any(v_ids);
 
   -- as autorizações ficam como prova de que houve consentimento, mas encerradas
   update public.consentimentos set revogado_em = coalesce(revogado_em, now())
@@ -12234,7 +12237,537 @@ update public.academias
    set bloquear_checkin_inadimplente = true
  where bloquear_checkin_inadimplente is distinct from true;
 
--- Conferência, e a última coisa que este arquivo mostra: todas as academias
+
+-- ============================================================================
+-- 14. NOTIFICAÇÕES NO CELULAR (Web Push)
+--
+-- O caminho de uma notificação, inclusive com o app fechado:
+--   1) algo acontece (aviso publicado, pedido na loja…) e um gatilho escreve
+--      uma linha por pessoa em notificacoes_fila;
+--   2) o banco chama a função `enviar-notificacoes` (Edge Function) pelo pg_net;
+--   3) ela pega a fila, cifra cada mensagem e entrega ao serviço do navegador
+--      (Google, Apple, Mozilla), que acorda o aparelho.
+-- O que depende do relógio (aviso programado, mensalidade vencendo) entra pela
+-- rotina_notificacoes, chamada pelo pg_cron a cada 10 minutos.
+--
+-- Só entra na fila quem ativou as notificações em algum aparelho. E notificação
+-- é acessório: todo gatilho daqui engole o próprio erro, para nunca impedir a
+-- publicação do aviso ou o registro do pedido.
+--
+-- NADA A COPIAR À MÃO: o segredo entre o banco e a função nasce aqui, e as
+-- chaves do Web Push são criadas pela própria função no primeiro uso.
+-- ============================================================================
+
+do $$
+begin
+  create extension if not exists pg_net;
+exception when others then
+  raise notice 'pg_net indisponível: as notificações não serão enviadas. (%)', sqlerrm;
+end $$;
+
+create table if not exists public.push_config (
+  id            boolean primary key default true check (id),
+  url           text not null default 'https://spuyovrogqcuslgudhcy.supabase.co/functions/v1/enviar-notificacoes',
+  segredo       text not null default encode(extensions.gen_random_bytes(32), 'hex'),
+  chave_publica text,
+  chave_privada jsonb,
+  created_at    timestamptz not null default now()
+);
+insert into public.push_config (id) values (true) on conflict (id) do nothing;
+
+comment on table public.push_config is 'Uma linha só, privada: endereço e segredo da função de envio e as chaves do Web Push.';
+
+create table if not exists public.push_inscricoes (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null references public.profiles (id) on delete cascade,
+  endpoint   text not null unique,
+  p256dh     text not null,
+  auth       text not null,
+  aparelho   text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists push_inscricoes_user_idx on public.push_inscricoes (user_id);
+
+comment on table public.push_inscricoes is 'Aparelhos em que cada pessoa ativou as notificações.';
+
+create table if not exists public.notificacoes_fila (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null references public.profiles (id) on delete cascade,
+  titulo     text not null,
+  corpo      text not null,
+  url        text not null default '/',
+  -- o que aconteceu: a mesma pessoa não é notificada duas vezes da mesma coisa
+  chave      text not null,
+  tentativas smallint not null default 0,
+  enviada_em timestamptz,
+  created_at timestamptz not null default now(),
+  constraint notificacoes_fila_unica unique (user_id, chave)
+);
+create index if not exists notificacoes_fila_pendentes_idx
+  on public.notificacoes_fila (created_at) where enviada_em is null;
+
+comment on table public.notificacoes_fila is 'Notificações a enviar e as enviadas nos últimos 60 dias (é o que evita repetir).';
+
+-- Ninguém lê estas tabelas pela API: a tela usa as duas RPCs abaixo, e a função
+-- de envio entra como service_role. O REVOKE é necessário por causa do
+-- `alter default privileges` da seção 10.
+alter table public.push_config       enable row level security;
+alter table public.push_inscricoes   enable row level security;
+alter table public.notificacoes_fila enable row level security;
+revoke all on public.push_config, public.push_inscricoes, public.notificacoes_fila from public, anon, authenticated;
+grant  all on public.push_config, public.push_inscricoes, public.notificacoes_fila to service_role;
+
+-- ---------------------------------------------------------------------------
+-- 14.1 O que a tela chama
+-- ---------------------------------------------------------------------------
+-- O endereço vem do navegador, e é para ele que a função vai mandar a
+-- mensagem: só passam os serviços de push conhecidos.
+create or replace function public.salvar_inscricao_push(
+  p_endpoint text, p_p256dh text, p_auth text, p_aparelho text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Entre na sua conta.';
+  end if;
+  if length(p_endpoint) > 2000
+     or p_endpoint !~ '^https://([a-z0-9-]+\.)*(googleapis\.com|google\.com|push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com)/'
+     or p_p256dh !~ '^[A-Za-z0-9_-]{80,100}$'
+     or p_auth   !~ '^[A-Za-z0-9_-]{16,40}$' then
+    raise exception 'Este navegador não é compatível com as notificações.';
+  end if;
+
+  -- o aparelho é de quem entrou por último nele
+  insert into public.push_inscricoes (user_id, endpoint, p256dh, auth, aparelho)
+  values (auth.uid(), p_endpoint, p_p256dh, p_auth, left(p_aparelho, 60))
+  on conflict (endpoint) do update
+    set user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
+        aparelho = excluded.aparelho, updated_at = now();
+
+  -- dez aparelhos por pessoa bastam; os mais antigos saem
+  delete from public.push_inscricoes
+   where id in (select id from public.push_inscricoes
+                 where user_id = auth.uid() order by updated_at desc offset 10);
+end;
+$$;
+
+create or replace function public.remover_inscricao_push(p_endpoint text)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  delete from public.push_inscricoes where endpoint = p_endpoint and user_id = auth.uid();
+$$;
+
+-- Uma notificação para si mesmo, no máximo uma por minuto.
+create or replace function public.testar_notificacao()
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not exists (select 1 from public.push_inscricoes where user_id = auth.uid()) then
+    return false;
+  end if;
+  insert into public.notificacoes_fila (user_id, titulo, corpo, url, chave)
+  values (auth.uid(), 'Notificações ativadas', 'É assim que os avisos do GJITSU vão chegar neste aparelho.', '/perfil',
+          'teste:' || to_char(now(), 'YYYYMMDDHH24MI'))
+  on conflict (user_id, chave) do nothing;
+  return true;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 14.2 A fila
+-- ---------------------------------------------------------------------------
+-- Chama a função de envio. O pg_net só dispara depois do commit, então a linha
+-- da fila já está visível quando a função chega.
+create or replace function public.disparar_notificacoes()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_c public.push_config%rowtype;
+begin
+  select * into v_c from public.push_config;
+  perform net.http_post(
+    url     := v_c.url,
+    body    := '{}'::jsonb,
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-segredo', v_c.segredo)
+  );
+exception when others then
+  raise warning 'Notificações não disparadas: %', sqlerrm;
+end;
+$$;
+
+create or replace function public.tg_fila_disparar()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  -- a rotina põe muita gente de uma vez e chama a função uma vez só, no fim
+  if coalesce(current_setting('gjitsu.em_lote', true), '') <> 'sim' and exists (select 1 from novas) then
+    perform public.disparar_notificacoes();
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_fila_disparar on public.notificacoes_fila;
+create trigger trg_fila_disparar
+  after insert on public.notificacoes_fila
+  referencing new table as novas
+  for each statement execute function public.tg_fila_disparar();
+
+-- Põe na fila. Quem provocou o evento não recebe a notificação dele mesmo.
+-- p_responsavel: o assunto é da pessoa (graduação, feedback, mensalidade), e
+-- quem responde por ela recebe junto, com o nome do dependente na frente.
+create or replace function public.notificar(
+  p_usuarios uuid[], p_titulo text, p_corpo text, p_url text, p_chave text,
+  p_responsavel boolean default false
+)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  insert into public.notificacoes_fila (user_id, titulo, corpo, url, chave)
+  select distinct on (x.quem, x.chave) x.quem, left(p_titulo, 80), left(x.corpo, 180), p_url, x.chave
+    from (
+      select u as quem, p_corpo as corpo, p_chave as chave from unnest(p_usuarios) u
+      union all
+      select p.responsavel_id, split_part(btrim(p.nome), ' ', 1) || ': ' || p_corpo, p_chave || ':' || p.id
+        from public.profiles p
+       where p_responsavel and p.id = any (p_usuarios) and p.responsavel_id is not null
+    ) x
+   where x.quem is distinct from auth.uid()
+     and exists (select 1 from public.push_inscricoes i where i.user_id = x.quem)
+  on conflict (user_id, chave) do nothing;
+$$;
+
+-- Quem cuida da academia: dono e direção; com a unidade, também o responsável
+-- por ela. p_equipe acrescenta professores e instrutores (os da unidade, ou os
+-- que não têm unidade definida).
+create or replace function public.quem_cuida(p_academia uuid, p_filial uuid, p_equipe boolean)
+returns uuid[]
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select array_agg(distinct q) from (
+    select dono_id as q from public.academias where id = p_academia
+    union
+    select responsavel_id from public.filiais where id = p_filial
+    union
+    select am.user_id
+      from public.academia_membros am
+     where am.academia_id = p_academia and am.status = 'ATIVO'
+       and (am.role::text in ('MESTRE_ADM', 'MESTRE')
+            or (p_equipe and am.role::text in ('PROFESSOR', 'INSTRUTOR')
+                and (p_filial is null or am.filial_id is null or am.filial_id = p_filial
+                     or exists (select 1 from public.membros mb
+                                 where mb.filial_id = p_filial and mb.user_id = am.user_id and mb.status = 'ATIVO'))))
+  ) s where q is not null;
+$$;
+
+-- O aviso vai para o MESMO público do pop-up (ver meus_avisos_pendentes), menos
+-- quem já confirmou a leitura desta ocorrência.
+create or replace function public.notificar_aviso(p_aviso uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_a    public.avisos%rowtype;
+  v_nome text;
+  v_quem uuid[];
+begin
+  select * into v_a from public.avisos where id = p_aviso;
+  if not found or not public.aviso_no_ar(v_a) then
+    return;
+  end if;
+  select nome into v_nome from public.academias where id = v_a.academia_id and status = 'ATIVO';
+  if not found then
+    return;
+  end if;
+
+  select array_agg(distinct s.quem) into v_quem
+    from (
+      select am.user_id as membro, am.user_id as quem, am.role::text as papel, am.filial_id as fil
+        from public.academia_membros am
+       where am.academia_id = v_a.academia_id and am.status = 'ATIVO'
+      union all
+      select am.user_id, p.responsavel_id, 'ALUNO', am.filial_id
+        from public.academia_membros am
+        join public.profiles p on p.id = am.user_id and p.responsavel_id is not null
+       where am.academia_id = v_a.academia_id and am.status = 'ATIVO'
+    ) s
+   where s.quem is distinct from v_a.autor_id
+     and (v_a.destino = 'TODOS'
+          or (v_a.destino = 'ALUNOS' and s.papel = 'ALUNO')
+          or (v_a.destino = 'EQUIPE' and s.papel <> 'ALUNO'))
+     and (v_a.filial_id is null
+          or s.fil = v_a.filial_id
+          or exists (select 1 from public.membros mb
+                      where mb.filial_id = v_a.filial_id and mb.user_id = s.membro and mb.status = 'ATIVO'))
+     and not exists (select 1 from public.aviso_leituras l
+                      where l.aviso_id = v_a.id and l.user_id = s.quem
+                        and l.ciclo = public.aviso_ciclo(v_a));
+
+  perform public.notificar(v_quem, v_a.titulo, v_nome || ': ' || v_a.mensagem, '/',
+                           'aviso:' || v_a.id || ':' || public.aviso_ciclo(v_a));
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 14.3 Os eventos
+--
+-- O texto aparece na tela bloqueada: por isso o feedback, a graduação e a
+-- mensalidade dizem que há algo a ver, sem o conteúdo nem o valor.
+-- ---------------------------------------------------------------------------
+create or replace function public.tg_notificar()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_nome     text;
+  v_academia text;
+begin
+  if tg_table_name = 'avisos' then
+    if tg_op = 'INSERT' then
+      perform public.notificar_aviso(new.id);
+    elsif public.aviso_no_ar(new) and not public.aviso_no_ar(old) then
+      perform public.notificar_aviso(new.id);
+    end if;
+    return null;
+  end if;
+
+  select nome into v_academia from public.academias where id = new.academia_id;
+
+  if tg_table_name = 'feedbacks' then
+    perform public.notificar(array[new.aluno_id], 'Novo feedback do professor',
+      'Há um retorno sobre o treino para ler no perfil.', '/perfil', 'feedback:' || new.id, true);
+
+  elsif tg_table_name = 'graduacoes' then
+    -- só a que alguém concedeu agora: nem a declarada pela própria pessoa, nem
+    -- o histórico antigo lançado depois
+    if new.concedida_por is not null and new.concedida_por <> new.aluno_id
+       and new.data >= current_date - 30 then
+      perform public.notificar(array[new.aluno_id], 'Nova graduação registrada',
+        'Parabéns! Veja a faixa no perfil.', '/perfil', 'graduacao:' || new.id, true);
+    end if;
+
+  elsif tg_table_name = 'solicitacoes' then
+    if new.status = 'PENDENTE' and (tg_op = 'INSERT' or old.status <> 'PENDENTE') then
+      select nome into v_nome from public.profiles where id = new.user_id;
+      perform public.notificar(public.quem_cuida(new.academia_id, new.filial_id, false), 'Pedido de entrada',
+        v_nome || ' quer entrar em ' || v_academia || '.', '/convites',
+        'solicitacao:' || new.id || ':' || extract(epoch from now())::bigint);
+    elsif tg_op = 'UPDATE' and old.status = 'PENDENTE' and new.status in ('APROVADA', 'RECUSADA') then
+      perform public.notificar(array[new.user_id],
+        case when new.status = 'APROVADA' then 'Entrada aprovada' else 'Pedido não aprovado' end,
+        case when new.status = 'APROVADA' then 'O acesso a ' || v_academia || ' já está liberado no app.'
+             else 'O pedido para entrar em ' || v_academia || ' não foi aprovado.' end,
+        '/', 'decisao:' || new.id || ':' || extract(epoch from now())::bigint, true);
+    end if;
+
+  elsif tg_table_name = 'aulas_experimentais' then
+    perform public.notificar(public.quem_cuida(new.academia_id, new.filial_id, true), 'Nova aula experimental',
+      new.nome || ' marcou para ' || to_char(new.data, 'DD/MM') || ' às ' || to_char(new.hora_inicio, 'HH24:MI')
+        || ' em ' || v_academia || '.',
+      '/experimentais', 'experimental:' || new.id);
+
+  elsif tg_table_name = 'pedidos_loja' then
+    if tg_op = 'INSERT' then
+      select nome into v_nome from public.profiles where id = new.user_id;
+      perform public.notificar(public.quem_cuida(new.academia_id, null, false), 'Novo pedido na loja',
+        v_nome || ' pediu ' || new.quantidade || 'x ' || new.produto_nome || '.', '/loja/pedidos', 'pedido:' || new.id);
+    elsif new.status is distinct from old.status and new.status <> 'PENDENTE' then
+      perform public.notificar(array[new.user_id],
+        case new.status when 'CONFIRMADO' then 'Pedido confirmado'
+                        when 'ENTREGUE'   then 'Pedido entregue'
+                        else 'Pedido cancelado' end,
+        new.produto_nome || ' · ' || v_academia, '/loja/meus-pedidos', 'pedido:' || new.id || ':' || new.status);
+    end if;
+  end if;
+
+  return null;
+exception when others then
+  raise warning 'Notificação de % não registrada: %', tg_table_name, sqlerrm;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_notificar on public.avisos;
+create trigger trg_notificar after insert or update on public.avisos
+  for each row execute function public.tg_notificar();
+drop trigger if exists trg_notificar on public.feedbacks;
+create trigger trg_notificar after insert on public.feedbacks
+  for each row execute function public.tg_notificar();
+drop trigger if exists trg_notificar on public.graduacoes;
+create trigger trg_notificar after insert on public.graduacoes
+  for each row execute function public.tg_notificar();
+drop trigger if exists trg_notificar on public.solicitacoes;
+create trigger trg_notificar after insert or update on public.solicitacoes
+  for each row execute function public.tg_notificar();
+drop trigger if exists trg_notificar on public.aulas_experimentais;
+create trigger trg_notificar after insert on public.aulas_experimentais
+  for each row execute function public.tg_notificar();
+drop trigger if exists trg_notificar on public.pedidos_loja;
+create trigger trg_notificar after insert or update on public.pedidos_loja
+  for each row execute function public.tg_notificar();
+
+-- ---------------------------------------------------------------------------
+-- 14.4 O que depende do relógio — das 8h às 21h, para não acordar ninguém
+--
+--   aviso programado   no dia em que entra no ar
+--   aviso recorrente   no primeiro dia de cada ocorrência
+--   mensalidade        no dia do vencimento e, se seguir em aberto, 3 dias depois
+-- ---------------------------------------------------------------------------
+create or replace function public.rotina_notificacoes()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_agora timestamp := now() at time zone 'America/Sao_Paulo';
+  v_hoje  date := v_agora::date;
+  v_ult   int  := extract(day from (date_trunc('month', v_agora) + interval '1 month - 1 day'))::int;
+  r       record;
+begin
+  perform set_config('gjitsu.em_lote', 'sim', true);
+  delete from public.notificacoes_fila where created_at < now() - interval '60 days';
+
+  if extract(hour from v_agora) between 8 and 20 then
+    for r in
+      select a.id from public.avisos a
+       where public.aviso_no_ar(a)
+         and case when a.recorrente
+                  then extract(day from v_hoje)::int = least(a.dia_inicio, v_ult)
+                  else a.publicado_em > now() - interval '1 day' end
+    loop
+      perform public.notificar_aviso(r.id);
+    end loop;
+
+    for r in
+      select m.id, m.aluno_id, m.vencimento, ac.nome as academia
+        from public.mensalidades m
+        join public.filiais f    on f.id = m.filial_id
+        join public.academias ac on ac.id = f.academia_id and ac.status = 'ATIVO'
+       where m.status in ('PENDENTE', 'ATRASADA') and not m.suspensa and m.valor > 0
+         and m.vencimento in (v_hoje, v_hoje - 3)
+    loop
+      if r.vencimento = v_hoje then
+        perform public.notificar(array[r.aluno_id], 'Mensalidade vence hoje',
+          'A mensalidade de ' || r.academia || ' vence hoje.', '/perfil', 'mensalidade:' || r.id || ':hoje', true);
+      else
+        perform public.notificar(array[r.aluno_id], 'Mensalidade em aberto',
+          'A mensalidade de ' || r.academia || ' venceu em ' || to_char(r.vencimento, 'DD/MM')
+            || '. Se já pagou, fale com a recepção.', '/perfil', 'mensalidade:' || r.id || ':aberta', true);
+      end if;
+    end loop;
+  end if;
+
+  perform set_config('gjitsu.em_lote', '', true);
+
+  -- uma chamada para tudo o que entrou agora e para o que ficou para trás (a
+  -- função estava fora do ar)
+  if exists (select 1 from public.notificacoes_fila
+              where enviada_em is null and tentativas < 3
+                and created_at > now() - interval '12 hours') then
+    perform public.disparar_notificacoes();
+  end if;
+end;
+$$;
+
+do $$
+begin
+  create extension if not exists pg_cron;
+  perform cron.schedule('gjitsu-notificacoes', '*/10 * * * *', 'select public.rotina_notificacoes()');
+exception when others then
+  raise notice 'pg_cron indisponível: sem avisos programados nem lembrete de mensalidade no celular. (%)', sqlerrm;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- 14.5 O que a função de envio chama
+-- ---------------------------------------------------------------------------
+-- Entrega um lote e já o marca como enviado; `skip locked` impede que duas
+-- execuções ao mesmo tempo mandem a mesma linha.
+create or replace function public.pegar_notificacoes(p_limite integer default 100)
+returns table (id uuid, titulo text, corpo text, url text, inscricao_id uuid, endpoint text, p256dh text, auth text)
+language sql
+security definer
+set search_path = public
+as $$
+  with lote as (
+    update public.notificacoes_fila n
+       set enviada_em = now(), tentativas = n.tentativas + 1
+     where n.id in (select f.id from public.notificacoes_fila f
+                     where f.enviada_em is null and f.tentativas < 3
+                       and f.created_at > now() - interval '12 hours'
+                     order by f.created_at limit p_limite
+                     for update skip locked)
+    returning n.id, n.user_id, n.titulo, n.corpo, n.url
+  )
+  select l.id, l.titulo, l.corpo, l.url, i.id, i.endpoint, i.p256dh, i.auth
+    from lote l join public.push_inscricoes i on i.user_id = l.user_id;
+$$;
+
+-- Falha passageira do serviço: volta para a fila (a rotina tenta de novo).
+create or replace function public.devolver_notificacoes(p_ids uuid[])
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.notificacoes_fila set enviada_em = null where id = any (p_ids);
+$$;
+
+revoke execute on function
+  public.disparar_notificacoes(),
+  public.tg_fila_disparar(),
+  public.tg_notificar(),
+  public.notificar(uuid[], text, text, text, text, boolean),
+  public.quem_cuida(uuid, uuid, boolean),
+  public.notificar_aviso(uuid),
+  public.rotina_notificacoes(),
+  public.pegar_notificacoes(integer),
+  public.devolver_notificacoes(uuid[])
+from public, anon, authenticated;
+revoke execute on function
+  public.salvar_inscricao_push(text, text, text, text),
+  public.remover_inscricao_push(text),
+  public.testar_notificacao()
+from public, anon;
+
+grant execute on function
+  public.salvar_inscricao_push(text, text, text, text),
+  public.remover_inscricao_push(text),
+  public.testar_notificacao()
+to authenticated;
+grant execute on function
+  public.pegar_notificacoes(integer),
+  public.devolver_notificacoes(uuid[])
+to service_role;
+
+
+-- Conferência da seção 13, e a última coisa que este arquivo mostra: todas as academias
 -- devem sair com bloqueia = true.
 select nome as academia,
        bloquear_checkin_inadimplente as bloqueia

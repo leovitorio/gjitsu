@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useState } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowUpRight,
   Award,
   BadgeDollarSign,
   Bell,
+  BellRing,
   BookOpen,
   Building2,
   CalendarCheck,
@@ -48,6 +49,8 @@ import PendenciasPopup from './PendenciasPopup'
 import TermosPopup from './TermosPopup'
 import AlertasModal from './AlertasModal'
 import { useInstalar } from '../lib/instalar'
+import { ativarNotificacoes, useNotificacoes } from '../lib/notificacoes'
+import { useToast } from '../lib/toast'
 import { useAlertasPessoais } from '../lib/alertas'
 
 // Seções da barra lateral, na ordem em que aparecem. A primeira não tem
@@ -317,7 +320,28 @@ export default function Layout() {
   const [tema, alternarTema] = useTema()
   const { disponivel: podeInstalar, instalar } = useInstalar()
   const alertas = useAlertasPessoais()
+  const notificacoes = useNotificacoes(profile?.id)
+  const { sucesso, erro: toastErro } = useToast()
   const location = useLocation()
+  const navigate = useNavigate()
+
+  // toque numa notificação com o app já aberto: o service worker pede a tela
+  useEffect(() => {
+    const sw = navigator.serviceWorker
+    if (!sw) return
+    const abrir = (e) => {
+      if (e.data?.tipo === 'gjiu:abrir' && String(e.data.url).startsWith('/')) navigate(e.data.url)
+    }
+    sw.addEventListener('message', abrir)
+    return () => sw.removeEventListener('message', abrir)
+  }, [navigate])
+
+  const ligarNotificacoes = async () => {
+    const r = await ativarNotificacoes(profile.id)
+    if (r.ok) sucesso('Notificações ativadas neste aparelho.')
+    else if (r.bloqueada) toastErro('As notificações estão bloqueadas para o GJITSU neste aparelho. Libere nas configurações do navegador.')
+    else toastErro('Não deu para ativar as notificações. Tente de novo.')
+  }
 
   useEffect(() => {
     setAberto(false)
@@ -407,6 +431,11 @@ export default function Layout() {
               }}
             >
               <Download size={18} /> Instalar o app
+            </button>
+          )}
+          {notificacoes === 'desligada' && (
+            <button type="button" className="nav-item nav-instalar" onClick={ligarNotificacoes}>
+              <BellRing size={18} /> Ativar notificações
             </button>
           )}
           {/* O sino fica FORA do cartão, sobreposto a ele: ele é clicável (abre

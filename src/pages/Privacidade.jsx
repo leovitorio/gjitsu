@@ -212,6 +212,11 @@ export default function Privacidade() {
                 nunca dado de aluno.
               </li>
             </ul>
+            <p>
+              Se você ativar as <b>notificações no celular</b>, elas passam pelo serviço do seu
+              próprio aparelho ou navegador (Google, Apple, Mozilla ou Microsoft). O conteúdo vai
+              cifrado: só o seu aparelho consegue ler. Dá para desligar quando quiser em Meu perfil.
+            </p>
             <p className="small">
               Por estarem fora do país, há <b>transferência internacional de dados</b> (arts. 33 a
               36). Ela acontece para viabilizar o serviço que você contratou, e os fornecedores
