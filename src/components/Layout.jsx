@@ -141,7 +141,9 @@ const NAV = [
     grupo: 'pessoas',
     sub: [
       { to: '/graduacao', label: 'Progresso dos alunos' },
+      { to: '/graduacao/lista', label: 'Lista de graduação', dentro: true },
       { to: '/graduacao/matriz', label: 'Matriz de graduação' },
+      { to: '/graduacao/certificado', label: 'Certificado', roles: ['ADM', 'MESTRE_ADM', 'MESTRE'] },
     ],
   },
   // quem participa da academia (o endereço segue /usuarios: links salvos continuam valendo)
@@ -372,7 +374,7 @@ export default function Layout() {
     .filter(Boolean)
   const secoes = GRUPOS.map((g) => ({ ...g, itens: itens.filter((i) => i.grupo === g.id) })).filter((g) => g.itens.length)
   const itemAtual = itens.find((i) => (i.fim ? i.to === location.pathname : location.pathname === i.to || location.pathname.startsWith(`${i.to}/`)))
-  const subAtual = itemAtual?.sub?.find((s) => s.to === location.pathname)
+  const subAtual = itemAtual?.sub?.find((s) => s.to === location.pathname || (s.dentro && location.pathname.startsWith(`${s.to}/`)))
   const tituloPagina = subAtual ? `${itemAtual.label} · ${subAtual.label}` : itemAtual?.label
   const infoRole = ROLE_INFO[papelAtual] ?? {}
 
@@ -421,7 +423,7 @@ export default function Layout() {
                   {sub && subAberto && (
                     <div className="nav-sub">
                       {sub.map((s) => (
-                        <NavLink key={s.to} to={s.to} end className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+                        <NavLink key={s.to} to={s.to} end={!s.dentro} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
                           {s.label}
                         </NavLink>
                       ))}

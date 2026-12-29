@@ -1,0 +1,143 @@
+import { useEffect, useRef, useState } from 'react'
+import { FileDown, ImageUp, Save, Trash2 } from 'lucide-react'
+import { supabase, traduzErro } from '../lib/supabase'
+import { useToast } from '../lib/toast'
+import { useAuth } from '../lib/auth'
+import { hojeISO } from '../lib/format'
+import { Alert, Button, Card, CardHead, Input, Loading } from './ui'
+
+const CAMPOS = ['assinante', 'cargo', 'cidade', 'assinatura']
+
+/** Quem assina o certificado da academia, com a prévia ao lado. */
+export default function CertificadoConfig({ academiaId }) {
+  const { profile } = useAuth()
+  const { sucesso, erro: toastErro } = useToast()
+  const [academia, setAcademia] = useState(null)
+  const [d, setD] = useState(null)
+  const [salvo, setSalvo] = useState('')
+  const [salvando, setSalvando] = useState(false)
+  const [baixando, setBaixando] = useState(false)
+  const [falhou, setFalhou] = useState(null)
+  const tela = useRef(null)
+  const arquivo = useRef(null)
+
+  useEffect(() => {
+    let vivo = true
+    setD(null)
+    Promise.all([
+      supabase.from('academias').select('nome, logo_url, cor_tema').eq('id', academiaId).maybeSingle(),
+      supabase.from('certificado_config').select('assinante, cargo, cidade, assinatura').eq('academia_id', academiaId).maybeSingle(),
+    ]).then(([a, c]) => {
+      if (!vivo) return
+      const erro = a.error || c.error
+      if (erro) toastErro(traduzErro(erro))
+      const v = Object.fromEntries(CAMPOS.map((k) => [k, c.data?.[k] ?? '']))
+      setAcademia(a.data ?? {})
+      setD(v)
+      setSalvo(JSON.stringify(v))
+    })
+    return () => { vivo = false }
+  }, [academiaId, toastErro])
+
+  const exemplo = d && {
+    aluno: 'Nome do Aluno', faixa: 'AZUL', graus: 0, data: hojeISO(),
+    academia: academia.nome, logo_url: academia.logo_url, cor: academia.cor_tema,
+    ...d, assinante: d.assinante.trim() || profile?.nome,
+  }
+  const chave = JSON.stringify(exemplo)
+
+  // desenha fora da tela e troca de uma vez: digitando, a prévia não pisca
+  useEffect(() => {
+    if (!tela.current || chave === 'null') return undefined
+    let vivo = true
+    const t = setTimeout(async () => {
+      try {
+        const { desenharPrevia } = await import('../lib/certificado')
+        const c = document.createElement('canvas')
+        c.width = 1485
+        c.height = 1050
+        await desenharPrevia(c, JSON.parse(chave))
+        if (!vivo || !tela.current) return
+        tela.current.getContext('2d').drawImage(c, 0, 0)
+        setFalhou(null)
+      } catch (e) {
+        if (vivo) setFalhou(e.message)
+      }
+    }, 250)
+    return () => { vivo = false; clearTimeout(t) }
+  }, [chave])
+
+  if (!d) return <Loading texto="Carregando o certificado…" altura={320} />
+  const mudar = (campos) => setD((x) => ({ ...x, ...campos }))
+
+  async function salvar() {
+    setSalvando(true)
+    const { error } = await supabase.from('certificado_config').upsert({
+      academia_id: academiaId, ...Object.fromEntries(CAMPOS.map((k) => [k, d[k].trim() || null])),
+    })
+    setSalvando(false)
+    if (error) return toastErro(traduzErro(error))
+    setSalvo(JSON.stringify(d))
+    sucesso('Certificado salvo.')
+  }
+
+  async function lerFoto(e) {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (!f) return
+    try {
+      const { lerAssinatura } = await import('../lib/certificado')
+      mudar({ assinatura: await lerAssinatura(f) })
+    } catch (x) {
+      toastErro(x.message === 'Imagem não carregou.' ? 'Não consegui abrir esta imagem. Use uma foto JPG ou PNG.' : x.message)
+    }
+  }
+
+  async function baixarExemplo() {
+    setBaixando(true)
+    try {
+      const { baixarPdf } = await import('../lib/certificado')
+      await baixarPdf([exemplo], { sangria: true, nome: 'certificado exemplo' })
+    } catch (e) {
+      toastErro(e.message)
+    }
+    setBaixando(false)
+  }
+
+  return (
+    <>
+      <Card>
+        <CardHead title="Quem assina" subtitle="Vale para todos os certificados da academia">
+          <Button variant="primary" size="sm" icon={Save} loading={salvando} disabled={JSON.stringify(d) === salvo} onClick={salvar}>Salvar</Button>
+        </CardHead>
+        <div className="card-body col" style={{ gap: 14 }}>
+          <div className="form-grid">
+            <Input label="Nome de quem assina" maxLength={80} placeholder={profile?.nome} hint="Em branco: quem registrou a graduação"
+              value={d.assinante} onChange={(e) => mudar({ assinante: e.target.value })} />
+            <Input label="Título" maxLength={80} placeholder="Ex.: Faixa preta 3º grau" value={d.cargo} onChange={(e) => mudar({ cargo: e.target.value })} />
+            <Input label="Cidade" maxLength={80} placeholder="Ex.: São Paulo, SP" value={d.cidade} onChange={(e) => mudar({ cidade: e.target.value })} />
+          </div>
+          <div className="row" style={{ gap: 10 }}>
+            <input ref={arquivo} type="file" accept="image/*" hidden onChange={lerFoto} />
+            <Button icon={ImageUp} onClick={() => arquivo.current.click()}>{d.assinatura ? 'Trocar assinatura' : 'Enviar assinatura'}</Button>
+            {d.assinatura && <Button variant="ghost" icon={Trash2} onClick={() => mudar({ assinatura: '' })}>Remover</Button>}
+            <span className="small dim" style={{ flex: 1, minWidth: 200 }}>
+              Opcional: uma foto da assinatura em papel branco. Sem ela, fica a linha para assinar à mão.
+            </span>
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <CardHead title="Como fica" subtitle="A logo e a cor são as da academia">
+          <Button size="sm" icon={FileDown} loading={baixando} onClick={baixarExemplo}>Baixar exemplo</Button>
+        </CardHead>
+        <div className="card-body">
+          {falhou && <Alert tom="warn">{falhou}</Alert>}
+          <canvas ref={tela} width={1485} height={1050} role="img" aria-label="Prévia do certificado"
+            style={{ width: '100%', maxWidth: 900, height: 'auto', display: 'block', margin: '0 auto', background: '#fff', borderRadius: 6 }} />
+        </div>
+      </Card>
+    </>
+  )
+}

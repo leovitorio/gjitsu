@@ -15,6 +15,7 @@ import {
 import { supabase, traduzErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { useToast } from '../lib/toast'
+import BaixarCertificado from './BaixarCertificado'
 import { useConfirm } from '../lib/confirm'
 import { FAIXA_MAP, TERMOS_VERSAO } from '../lib/constants'
 import { data as fmtData, primeiroNome } from '../lib/format'
@@ -559,7 +560,7 @@ function FichaDependente({ dependente, onClose }) {
     Promise.all([
       supabase
         .from('graduacoes')
-        .select('id, faixa, graus, data, observacao')
+        .select('id, faixa, graus, data, observacao, academia_id')
         .eq('aluno_id', dependente.id)
         .order('data', { ascending: false }),
       supabase
@@ -631,6 +632,7 @@ function FichaDependente({ dependente, onClose }) {
                       <div className="small">{fmtData(g.data)}</div>
                       {g.observacao && <div className="small dim truncate">{g.observacao}</div>}
                     </div>
+                    <BaixarCertificado graduacao={g} />
                   </div>
                 ))}
               </div>

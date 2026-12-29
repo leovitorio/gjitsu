@@ -12,6 +12,7 @@ import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import { useConfirm } from '../lib/confirm'
 import { useToast } from '../lib/toast'
+import BaixarCertificado from '../components/BaixarCertificado'
 import { ACOES, FAIXAS, FAIXA_MAP, maxGraus, ROLE_INFO, TERMOS_VERSAO } from '../lib/constants'
 import { cpf as fmtCpf, data, dataHora, hojeISO } from '../lib/format'
 import {
@@ -169,6 +170,7 @@ function MinhaGraduacao({ profile, livre, onMudou }) {
                   </div>
                   {g.observacao && !declarada(g) && <div className="small dim truncate">{g.observacao}</div>}
                 </div>
+                <BaixarCertificado graduacao={g} />
                 {livre && declarada(g) && (
                   <Button variant="ghost" icon={Trash2} aria-label="Remover graduação" onClick={() => remover(g)} />
                 )}

@@ -5,7 +5,9 @@ import { supabase, traduzErro } from '../lib/supabase'
 import { useAcademia } from '../lib/academia'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
+import CertificadoConfig from '../components/CertificadoConfig'
 import EscolhaAcademia from '../components/EscolhaAcademia'
+import ListasGraduacao from '../components/ListasGraduacao'
 import { ProgressoGraduacao } from '../components/ProgressoGraduacao'
 import { FAIXA_MAP, TRILHA_ADULTO, TRILHA_INFANTIL, TRILHA_INICIANTE, sugestaoMatriz } from '../lib/constants'
 import { numero } from '../lib/format'
@@ -32,8 +34,8 @@ import {
  * mesmo padrão. O PROGRESSO compara cada integrante com a matriz
  * (public.progresso_graduacao).
  *
- * Nada aqui gradua ninguém: a graduação continua sendo do mestre, na ficha do
- * aluno, e pode vir antes do que a matriz pede.
+ * Quem gradua é o mestre, quando quiser, mesmo antes do que a matriz pede: um a
+ * um na ficha do aluno, ou todos juntos pela LISTA de graduação.
  */
 
 const FILTROS = [
@@ -46,9 +48,8 @@ const FILTROS = [
 export default function Graduacao() {
   const { academiaId, pode } = useAcademia()
   const navigate = useNavigate()
-  // o submenu: /graduacao (progresso dos alunos) e /graduacao/matriz
-  const { secao } = useParams()
-  const aba = secao === 'matriz' ? 'matriz' : 'progresso'
+  // o submenu: progresso (sem seção), lista, matriz e certificado
+  const { secao, listaId } = useParams()
 
   return (
     <div className="page">
@@ -57,10 +58,14 @@ export default function Graduacao() {
         <EscolhaAcademia acao="ver a graduação" />
       ) : (
         <>
-          {aba === 'progresso' ? (
-            <AbaProgresso academiaId={academiaId} irParaMatriz={() => navigate('/graduacao/matriz')} />
-          ) : (
+          {secao === 'lista' ? (
+            <ListasGraduacao academiaId={academiaId} listaId={listaId} />
+          ) : secao === 'matriz' ? (
             <AbaMatriz academiaId={academiaId} podeEditar={pode('gerenciarMatrizGraduacao')} />
+          ) : secao === 'certificado' && pode('gerenciarMatrizGraduacao') ? (
+            <CertificadoConfig key={academiaId} academiaId={academiaId} />
+          ) : (
+            <AbaProgresso academiaId={academiaId} irParaMatriz={() => navigate('/graduacao/matriz')} />
           )}
         </>
       )}
@@ -185,8 +190,8 @@ function AbaProgresso({ academiaId, irParaMatriz }) {
       </Card>
 
       <p className="small dim">
-        A contagem é das presenças nesta academia desde a última graduação registrada. Para graduar,
-        abra a ficha do aluno em <b>Alunos</b> → Graduação.
+        A contagem é das presenças nesta academia desde a última graduação registrada. Para graduar
+        vários juntos, use a <b>Lista de graduação</b>; para um só, a ficha dele em <b>Alunos</b>.
       </p>
     </>
   )

@@ -3285,6 +3285,21 @@ begin
 end;
 $$;
 
+-- Quem gradua em nome DESTA academia. pode_graduar responde pelo aluno, que
+-- pode treinar em outra: sem isto, daria para registrar uma graduação (e tirar
+-- um certificado) com o nome de uma academia da qual a pessoa não é.
+create or replace function public.gradua_na_academia(p_academia uuid)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  return coalesce(public.meu_papel(p_academia) in ('ADM','MESTRE_ADM','MESTRE','PROFESSOR'), false);
+end;
+$$;
+
 -- ---------------------------------------------------------------------------
 -- O próximo passo de graduação de quem está numa faixa e grau.
 --
@@ -10059,7 +10074,8 @@ create policy graduacoes_select on public.graduacoes
 drop policy if exists graduacoes_insert on public.graduacoes;
 create policy graduacoes_insert on public.graduacoes
   for insert to authenticated
-  with check (public.pode_graduar(aluno_id, faixa));
+  with check (public.pode_graduar(aluno_id, faixa)
+              and (academia_id is null or public.gradua_na_academia(academia_id)));
 
 -- Corrigir e excluir o que já foi concedido é da DIREÇÃO da academia (ADM,
 -- Mestre ADM, Mestre) — o professor concede até a marrom, mas não reescreve o
@@ -10069,7 +10085,8 @@ drop policy if exists graduacoes_update on public.graduacoes;
 create policy graduacoes_update on public.graduacoes
   for update to authenticated
   using (public.is_adm() or public.pode_gerir_academia(academia_id))
-  with check (public.pode_graduar(aluno_id, faixa));
+  with check (public.pode_graduar(aluno_id, faixa)
+              and (academia_id is null or public.gradua_na_academia(academia_id)));
 
 drop policy if exists graduacoes_delete on public.graduacoes;
 create policy graduacoes_delete on public.graduacoes
@@ -11904,6 +11921,10 @@ begin
                           from public.presencas pr where pr.aluno_id = any(v_ids)),
     'graduacoes',      (select coalesce(jsonb_agg(to_jsonb(g)), '[]'::jsonb)
                           from public.graduacoes g where g.aluno_id = any(v_ids)),
+    'listas_graduacao', (select coalesce(jsonb_agg(to_jsonb(gi)), '[]'::jsonb)
+                          from public.graduacao_lista_itens gi where gi.aluno_id = any(v_ids)),
+    'presencas_graduacao', (select coalesce(jsonb_agg(to_jsonb(gp)), '[]'::jsonb)
+                          from public.graduacao_presencas gp where gp.user_id = any(v_ids)),
     'contratos',       (select coalesce(jsonb_agg(to_jsonb(ct)), '[]'::jsonb)
                           from public.contratos ct where ct.aluno_id = any(v_ids)),
     'mensalidades',    (select coalesce(jsonb_agg(to_jsonb(me)), '[]'::jsonb)
@@ -12591,7 +12612,7 @@ begin
     if new.concedida_por is not null and new.concedida_por <> new.aluno_id
        and new.data >= current_date - 30 then
       perform public.notificar(array[new.aluno_id], 'Nova graduação registrada',
-        'Parabéns! Veja a faixa no perfil.', '/perfil', 'graduacao:' || new.id, true);
+        'Parabéns! Veja a faixa e baixe o certificado no perfil.', '/perfil', 'graduacao:' || new.id, true);
     end if;
 
   elsif tg_table_name = 'solicitacoes' then
@@ -13299,6 +13320,386 @@ grant execute on function
   public.cobranca_confirmar(uuid, text, numeric, timestamptz),
   public.cobranca_encerrar(uuid, text)
 to service_role;
+
+
+-- ============================================================================
+-- 16. LISTA DE GRADUAÇÃO E CERTIFICADOS
+--
+-- A equipe monta a LISTA (quem vai graduar e para qual faixa). Ao criá-la, a
+-- academia INTEIRA é convidada a confirmar presença — quem gradua e quem vai
+-- assistir —, e o convite não conta quem está na lista. No dia ela é
+-- EFETIVADA: todas as graduações entram no histórico de uma vez, ou nenhuma.
+--
+-- O certificado não é guardado: é desenhado no aparelho com os dados da
+-- graduação. Por isso toda graduação concedida por uma academia tem o seu, com
+-- ou sem lista. A que a pessoa declarou sozinha não tem.
+-- ============================================================================
+create table if not exists public.graduacao_listas (
+  id            uuid primary key default gen_random_uuid(),
+  academia_id   uuid not null references public.academias (id) on delete cascade,
+  titulo        text not null check (char_length(btrim(titulo)) between 2 and 80),
+  data          date not null,
+  local         text check (char_length(local) <= 120),
+  criado_por    uuid default auth.uid() references public.profiles (id) on delete set null,
+  efetivada_em  timestamptz,
+  efetivada_por uuid references public.profiles (id) on delete set null,
+  created_at    timestamptz not null default now()
+);
+create index if not exists graduacao_listas_academia_idx on public.graduacao_listas (academia_id, data desc);
+
+create table if not exists public.graduacao_lista_itens (
+  id             uuid primary key default gen_random_uuid(),
+  lista_id       uuid not null references public.graduacao_listas (id) on delete cascade,
+  aluno_id       uuid not null references public.profiles (id) on delete cascade,
+  faixa          public.faixa not null,
+  graus          smallint not null default 0 check (graus between 0 and 6),
+  faixa_anterior public.faixa,
+  graus_anterior smallint,
+  graduacao_id   uuid references public.graduacoes (id) on delete set null,
+  created_at     timestamptz not null default now(),
+  constraint graduacao_lista_itens_unico unique (lista_id, aluno_id)
+);
+create index if not exists graduacao_lista_itens_aluno_idx on public.graduacao_lista_itens (aluno_id);
+
+-- Sem linha = ainda não respondeu.
+create table if not exists public.graduacao_presencas (
+  lista_id      uuid not null references public.graduacao_listas (id) on delete cascade,
+  user_id       uuid not null references public.profiles (id) on delete cascade,
+  vai           boolean not null,
+  respondido_em timestamptz not null default now(),
+  primary key (lista_id, user_id)
+);
+create index if not exists graduacao_presencas_user_idx on public.graduacao_presencas (user_id);
+
+create table if not exists public.certificado_config (
+  academia_id   uuid primary key references public.academias (id) on delete cascade,
+  assinante     text check (char_length(assinante) <= 80),
+  cargo         text check (char_length(cargo) <= 80),
+  cidade        text check (char_length(cidade) <= 80),
+  assinatura    text check (assinatura like 'data:image/png;base64,%' and char_length(assinatura) <= 400000),
+  updated_at    timestamptz not null default now()
+);
+
+comment on table  public.graduacao_listas is 'Lista de graduação da academia. efetivada_em nulo = ainda aberta.';
+comment on table  public.graduacao_lista_itens is 'Quem gradua em cada lista e para qual faixa.';
+comment on table  public.graduacao_presencas is 'Quem da academia confirmou (ou não) presença no dia da graduação.';
+comment on column public.graduacao_lista_itens.graduacao_id is 'A graduação criada ao efetivar; nula na lista aberta e em quem não participou.';
+comment on table  public.certificado_config is 'Quem assina o certificado de graduação da academia. A assinatura é uma imagem pequena, guardada aqui (e não num endereço público) para ninguém copiar.';
+
+-- ---------------------------------------------------------------------------
+-- 16.1 Quem pode o quê (plpgsql: ver a nota da seção 02.1 sobre MESTRE_ADM)
+-- ---------------------------------------------------------------------------
+create or replace function public.ve_lista_graduacao(p_academia uuid)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  return coalesce(public.meu_papel(p_academia) in ('ADM','MESTRE_ADM','MESTRE','PROFESSOR','INSTRUTOR'), false);
+end;
+$$;
+
+-- Lista aberta, pessoa que gradua, aluno desta academia e faixa que ela pode dar.
+create or replace function public.pode_listar(p_lista uuid, p_aluno uuid, p_faixa public.faixa)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_ac uuid;
+begin
+  select academia_id into v_ac from public.graduacao_listas where id = p_lista and efetivada_em is null;
+  return v_ac is not null
+     and public.gradua_na_academia(v_ac)
+     and exists (select 1 from public.academia_membros am
+                  where am.academia_id = v_ac and am.user_id = p_aluno and am.status = 'ATIVO')
+     and public.pode_graduar(p_aluno, p_faixa);
+end;
+$$;
+
+-- tirar alguém da lista não depende da faixa nem de a pessoa ainda ser membro
+create or replace function public.pode_montar_lista(p_lista uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from public.graduacao_listas l
+                  where l.id = p_lista and l.efetivada_em is null and public.gradua_na_academia(l.academia_id));
+$$;
+
+alter table public.graduacao_listas      enable row level security;
+alter table public.graduacao_lista_itens enable row level security;
+alter table public.graduacao_presencas   enable row level security;
+alter table public.certificado_config    enable row level security;
+
+-- As colunas da efetivação não são da tela: só a função 16.3 escreve nelas.
+revoke all on public.graduacao_listas, public.graduacao_lista_itens, public.graduacao_presencas, public.certificado_config from public, anon, authenticated;
+grant select, delete on public.graduacao_listas, public.graduacao_lista_itens to authenticated;
+grant insert (academia_id, titulo, data, local), update (titulo, data, local) on public.graduacao_listas to authenticated;
+grant select on public.graduacao_presencas to authenticated; -- escreve quem responde (16.2)
+grant insert (lista_id, aluno_id, faixa, graus), update (faixa, graus) on public.graduacao_lista_itens to authenticated;
+grant select, insert, update on public.certificado_config to authenticated;
+grant all on public.graduacao_listas, public.graduacao_lista_itens, public.graduacao_presencas, public.certificado_config to service_role;
+
+drop policy if exists graduacao_listas_select on public.graduacao_listas;
+create policy graduacao_listas_select on public.graduacao_listas
+  for select to authenticated using (public.ve_lista_graduacao(academia_id));
+drop policy if exists graduacao_listas_insert on public.graduacao_listas;
+create policy graduacao_listas_insert on public.graduacao_listas
+  for insert to authenticated with check (public.gradua_na_academia(academia_id));
+drop policy if exists graduacao_listas_update on public.graduacao_listas;
+create policy graduacao_listas_update on public.graduacao_listas
+  for update to authenticated using (efetivada_em is null and public.gradua_na_academia(academia_id));
+drop policy if exists graduacao_listas_delete on public.graduacao_listas;
+create policy graduacao_listas_delete on public.graduacao_listas
+  for delete to authenticated using (efetivada_em is null and public.gradua_na_academia(academia_id));
+
+-- lê o item quem lê a lista dele. O aluno não: ele usa meus_convites_graduacao,
+-- que não conta se ele vai graduar
+drop policy if exists graduacao_lista_itens_select on public.graduacao_lista_itens;
+create policy graduacao_lista_itens_select on public.graduacao_lista_itens
+  for select to authenticated using (lista_id in (select id from public.graduacao_listas));
+drop policy if exists graduacao_lista_itens_insert on public.graduacao_lista_itens;
+create policy graduacao_lista_itens_insert on public.graduacao_lista_itens
+  for insert to authenticated with check (public.pode_listar(lista_id, aluno_id, faixa));
+drop policy if exists graduacao_lista_itens_update on public.graduacao_lista_itens;
+create policy graduacao_lista_itens_update on public.graduacao_lista_itens
+  for update to authenticated using (public.pode_montar_lista(lista_id))
+  with check (public.pode_listar(lista_id, aluno_id, faixa));
+drop policy if exists graduacao_lista_itens_delete on public.graduacao_lista_itens;
+create policy graduacao_lista_itens_delete on public.graduacao_lista_itens
+  for delete to authenticated using (public.pode_montar_lista(lista_id));
+
+drop policy if exists graduacao_presencas_select on public.graduacao_presencas;
+create policy graduacao_presencas_select on public.graduacao_presencas
+  for select to authenticated using (lista_id in (select id from public.graduacao_listas));
+
+drop policy if exists certificado_config_select on public.certificado_config;
+create policy certificado_config_select on public.certificado_config
+  for select to authenticated using (public.gradua_na_academia(academia_id));
+drop policy if exists certificado_config_insert on public.certificado_config;
+create policy certificado_config_insert on public.certificado_config
+  for insert to authenticated with check (public.pode_gerir_academia(academia_id));
+drop policy if exists certificado_config_update on public.certificado_config;
+create policy certificado_config_update on public.certificado_config
+  for update to authenticated using (public.pode_gerir_academia(academia_id))
+  with check (public.pode_gerir_academia(academia_id));
+
+drop trigger if exists valida_graus on public.graduacao_lista_itens;
+create trigger valida_graus before insert or update on public.graduacao_lista_itens
+  for each row execute function public.tg_valida_graus();
+drop trigger if exists set_updated_at on public.certificado_config;
+create trigger set_updated_at before update on public.certificado_config
+  for each row execute function public.tg_set_updated_at();
+
+-- ---------------------------------------------------------------------------
+-- 16.2 O convite: criou a lista, a academia toda é avisada e responde
+-- ---------------------------------------------------------------------------
+create or replace function public.tg_lista_convidar()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_mudou boolean := tg_op = 'UPDATE';
+begin
+  -- outra data é outro compromisso: as respostas de antes não valem
+  if v_mudou then
+    delete from public.graduacao_presencas where lista_id = new.id;
+  end if;
+  -- lista lançada depois do dia não convida ninguém
+  if new.data < (now() at time zone 'America/Sao_Paulo')::date then
+    return null;
+  end if;
+  begin
+    perform public.notificar(
+      (select array_agg(user_id) from public.academia_membros where academia_id = new.academia_id and status = 'ATIVO'),
+      case when v_mudou then 'A graduação mudou de data' else 'Dia de graduação' end,
+      new.titulo || ', ' || to_char(new.data, 'DD/MM') || '. Confirme sua presença no app.',
+      '/', 'convite-graduacao:' || new.id || ':' || extract(epoch from now())::bigint, true);
+  exception when others then
+    raise warning 'Lista % sem notificação: %', new.id, sqlerrm;
+  end;
+  return null;
+end;
+$$;
+
+drop trigger if exists lista_convidar on public.graduacao_listas;
+create trigger lista_convidar after insert on public.graduacao_listas
+  for each row execute function public.tg_lista_convidar();
+drop trigger if exists lista_mudou_data on public.graduacao_listas;
+create trigger lista_mudou_data after update of data on public.graduacao_listas
+  for each row when (old.data is distinct from new.data)
+  execute function public.tg_lista_convidar();
+
+create or replace function public.meus_convites_graduacao()
+returns table (lista_id uuid, user_id uuid, nome text, proprio boolean, titulo text, data date, local text, academia text, vai boolean)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select l.id, p.id, p.nome, p.id = auth.uid(), l.titulo, l.data, l.local, a.nome, r.vai
+    from public.graduacao_listas l
+    join public.academias a on a.id = l.academia_id
+    join public.academia_membros am on am.academia_id = l.academia_id and am.status = 'ATIVO'
+    join public.profiles p on p.id = am.user_id
+    left join public.graduacao_presencas r on r.lista_id = l.id and r.user_id = p.id
+   where (p.id = auth.uid() or p.responsavel_id = auth.uid())
+     and l.efetivada_em is null
+     and l.data >= (now() at time zone 'America/Sao_Paulo')::date
+   order by l.data, p.id <> auth.uid(), p.nome;
+$$;
+
+-- Responde a própria pessoa, o responsável por ela ou a equipe que monta a
+-- lista (quem avisou de boca). p_vai nulo volta a "sem resposta".
+create or replace function public.responder_graduacao(p_lista uuid, p_user uuid, p_vai boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not exists (
+    select 1 from public.graduacao_listas l
+      join public.academia_membros am on am.academia_id = l.academia_id and am.status = 'ATIVO'
+     where l.id = p_lista and l.efetivada_em is null and am.user_id = p_user
+       and (p_user = auth.uid() or public.sou_responsavel(p_user) or public.gradua_na_academia(l.academia_id))
+  ) then
+    raise exception 'Este convite não está mais aberto.';
+  end if;
+
+  if p_vai is null then
+    delete from public.graduacao_presencas where lista_id = p_lista and user_id = p_user;
+  else
+    insert into public.graduacao_presencas (lista_id, user_id, vai) values (p_lista, p_user, p_vai)
+    on conflict (lista_id, user_id) do update set vai = excluded.vai, respondido_em = now();
+  end if;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 16.3 Efetivar: todas as graduações da lista, juntas ou nenhuma
+-- ---------------------------------------------------------------------------
+create or replace function public.efetivar_lista_graduacao(p_lista uuid)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_l     public.graduacao_listas%rowtype;
+  v_i     record;
+  v_id    uuid;
+  v_n     integer := 0;
+  v_erros text[]  := '{}';
+begin
+  select * into v_l from public.graduacao_listas where id = p_lista for update;
+  if not found or not public.gradua_na_academia(v_l.academia_id) then
+    raise exception 'Lista de graduação não encontrada.';
+  end if;
+  if v_l.efetivada_em is not null then
+    raise exception 'Esta lista já foi efetivada.';
+  end if;
+  if v_l.data > (now() at time zone 'America/Sao_Paulo')::date then
+    raise exception 'A graduação está marcada para %. Efetive no dia ou mude a data da lista.', to_char(v_l.data, 'DD/MM/YYYY');
+  end if;
+
+  for v_i in
+    select i.*, p.nome, p.faixa as atual, coalesce(p.graus, 0) as graus_atuais,
+           (select max(g.data) from public.graduacoes g where g.aluno_id = i.aluno_id) as ultima
+      from public.graduacao_lista_itens i
+      join public.profiles p on p.id = i.aluno_id
+     where i.lista_id = p_lista
+       and not exists (select 1 from public.graduacao_presencas r
+                        where r.lista_id = p_lista and r.user_id = i.aluno_id and not r.vai)
+     order by p.nome
+  loop
+    if not public.pode_listar(p_lista, v_i.aluno_id, v_i.faixa) then
+      v_erros := v_erros || (v_i.nome || ': saiu da academia ou você não pode conceder esta faixa');
+    elsif v_i.atual = v_i.faixa and v_i.graus_atuais = v_i.graus then
+      v_erros := v_erros || (v_i.nome || ': já tem esta graduação');
+    elsif v_i.ultima > v_l.data then
+      v_erros := v_erros || (v_i.nome || ': tem uma graduação mais nova, de ' || to_char(v_i.ultima, 'DD/MM/YYYY'));
+    else
+      insert into public.graduacoes (aluno_id, academia_id, faixa, graus, data, concedida_por, observacao)
+      values (v_i.aluno_id, v_l.academia_id, v_i.faixa, v_i.graus, v_l.data, auth.uid(), v_l.titulo)
+      returning id into v_id;
+      update public.graduacao_lista_itens
+         set graduacao_id = v_id, faixa_anterior = v_i.atual, graus_anterior = v_i.graus_atuais
+       where id = v_i.id;
+      v_n := v_n + 1;
+    end if;
+  end loop;
+
+  -- a exceção desfaz o que já entrou
+  if cardinality(v_erros) > 0 then
+    raise exception 'Nada foi gravado. Acerte a lista: %.', array_to_string(v_erros[1:5], '; ')
+      || case when cardinality(v_erros) > 5 then ' e mais ' || (cardinality(v_erros) - 5) else '' end;
+  end if;
+  if v_n = 0 then
+    raise exception 'A lista não tem ninguém para graduar.';
+  end if;
+
+  update public.graduacao_listas set efetivada_em = now(), efetivada_por = auth.uid() where id = p_lista;
+  return v_n;
+end;
+$$;
+
+comment on function public.efetivar_lista_graduacao(uuid) is 'Registra de uma vez as graduações da lista, menos as de quem avisou que não vai.';
+
+-- ---------------------------------------------------------------------------
+-- 16.4 O que vai escrito no certificado
+--
+-- Para o graduado, o responsável dele e a equipe da academia. Quem saiu da
+-- academia continua com direito ao seu.
+-- ---------------------------------------------------------------------------
+create or replace function public.certificados(p_ids uuid[])
+returns table (id uuid, aluno text, faixa public.faixa, graus smallint, data date,
+               academia text, logo_url text, cor text, assinante text, cargo text, cidade text, assinatura text)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select g.id, p.nome, g.faixa, g.graus, g.data, a.nome, a.logo_url, a.cor_tema,
+         coalesce(nullif(btrim(c.assinante), ''), m.nome), c.cargo, c.cidade, c.assinatura
+    from public.graduacoes g
+    join public.profiles p on p.id = g.aluno_id
+    join public.academias a on a.id = g.academia_id
+    left join public.profiles m on m.id = g.concedida_por
+    left join public.certificado_config c on c.academia_id = g.academia_id
+   where g.id = any (p_ids)
+     and (g.aluno_id = auth.uid()
+          or g.aluno_id in (select public.meus_dependentes())
+          or public.ve_lista_graduacao(g.academia_id));
+$$;
+
+revoke execute on function
+  public.ve_lista_graduacao(uuid),
+  public.pode_listar(uuid, uuid, public.faixa),
+  public.pode_montar_lista(uuid),
+  public.meus_convites_graduacao(),
+  public.responder_graduacao(uuid, uuid, boolean),
+  public.efetivar_lista_graduacao(uuid),
+  public.certificados(uuid[])
+from public, anon, authenticated;
+grant execute on function
+  public.ve_lista_graduacao(uuid),
+  public.pode_listar(uuid, uuid, public.faixa),
+  public.pode_montar_lista(uuid),
+  public.meus_convites_graduacao(),
+  public.responder_graduacao(uuid, uuid, boolean),
+  public.efetivar_lista_graduacao(uuid),
+  public.certificados(uuid[])
+to authenticated;
 
 
 -- Conferência da seção 13, e a última coisa que este arquivo mostra: todas as academias

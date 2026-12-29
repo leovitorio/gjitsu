@@ -168,7 +168,7 @@ export default function App() {
         {/* matriz de graduação e progresso: da equipe (o aluno vê o próprio
             progresso no Painel; a função do banco repete a regra) */}
         <Route
-          path="graduacao/:secao?"
+          path="graduacao/:secao?/:listaId?"
           element={
             <Protegida roles={EQUIPE}>
               <Graduacao />

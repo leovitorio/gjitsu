@@ -24,6 +24,7 @@ import EscolhaAcademia from '../components/EscolhaAcademia'
 import TempoDeTreino from '../components/TempoDeTreino'
 import { ProgressoDoAluno } from '../components/ProgressoGraduacao'
 import { useToast } from '../lib/toast'
+import BaixarCertificado from '../components/BaixarCertificado'
 import { useConfirm } from '../lib/confirm'
 import { PAGINA, termoBusca, useDebounce, useListaInfinita } from '../lib/lista'
 import { FAIXAS, FAIXA_MAP, maxGraus, ROLE_INFO, STATUS_GERAL } from '../lib/constants'
@@ -986,6 +987,8 @@ function DetalheAluno({ aluno, onClose, onSalvo }) {
                           {g.observacao && <div className="small dim truncate">{g.observacao}</div>}
                         </div>
                         <span className="small dim truncate">{g.concedida?.nome || '—'}</span>
+
+                        <BaixarCertificado graduacao={g} compacto />
 
                         {/* corrigir e excluir são da direção da academia */}
                         {pode('corrigirGraduacao') && (

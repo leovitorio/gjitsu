@@ -2113,6 +2113,9 @@ body:has(.mapa-acoes) .instalar { bottom: calc(72px + env(safe-area-inset-bottom
 .grad-tabela td { padding: 8px 6px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .grad-tabela th { color: var(--text-3); font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .grad-tabela tr:last-child td { border-bottom: none; }
+.grad-escolha { display: grid; grid-template-columns: minmax(130px, 1.4fr) minmax(104px, 1fr); gap: 6px; min-width: 250px; }
+button.grad-lista-item { width: 100%; background: none; border-width: 0 0 1px; text-align: left; cursor: pointer; }
+button.grad-lista-item:hover b { color: var(--brand-2); }
 .input.grad-cel { width: 76px; padding: 6px 8px; text-align: center; }
 
 /* ---------------------------- Calendário ---------------------------- */

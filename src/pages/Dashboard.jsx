@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import ConviteGraduacao from '../components/ConviteGraduacao'
 import { ProgressoDoAluno } from '../components/ProgressoGraduacao'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
@@ -140,6 +141,8 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+
+      <ConviteGraduacao />
 
       {semAcademia && (
         <Card className="card-pad">
