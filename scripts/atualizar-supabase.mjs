@@ -1,10 +1,10 @@
 /*
  * Atualiza o Supabase a partir deste computador: npm run supabase
  *
- *   1) testa o schema.sql num banco em memória e a função com serviços simulados
+ *   1) testa o schema.sql num banco em memória e as funções com serviços simulados
  *   2) aplica o schema.sql no banco de verdade, tudo ou nada
- *   3) publica a função enviar-notificacoes
- *   4) confere se os dois estão respondendo
+ *   3) publica as funções enviar-notificacoes e catraca-push
+ *   4) confere se tudo está respondendo
  *
  * npm run supabase -- --conferir   só olha, não muda nada
  *
@@ -72,13 +72,13 @@ async function principal() {
   console.log(`Banco acessível: ${Object.keys(antes).length} tabelas, ${Object.values(antes).reduce((a, b) => a + b, 0)} registros.`)
 
   if (!process.argv.includes('--conferir')) {
-    for (const t of ['banco', 'funcao']) execSync(`npm run --silent ${t} --prefix testes`, { cwd: RAIZ, stdio: 'inherit' })
+    for (const t of ['banco', 'funcao', 'push']) execSync(`npm run --silent ${t} --prefix testes`, { cwd: RAIZ, stdio: 'inherit' })
 
     await sql(montar(readFileSync(RAIZ + 'sql/schema.sql', 'utf8')))
     const depois = await contar()
     console.log(`Banco atualizado: ${Object.keys(depois).length} tabelas. Novas: ${Object.keys(depois).filter((t) => !(t in antes)).join(', ') || 'nenhuma'}.`)
 
-    execSync(`npx --yes supabase@3.8.0 functions deploy enviar-notificacoes --remote=${REF} --no-verify-jwt --use-api --yes`, {
+    execSync(`npx --yes supabase@3.8.0 functions deploy enviar-notificacoes catraca-push --remote=${REF} --no-verify-jwt --use-api --yes`, {
       cwd: RAIZ, stdio: 'inherit', env: { ...process.env, SUPABASE_ACCESS_TOKEN: token },
     })
   }
@@ -89,6 +89,9 @@ async function principal() {
   const g = await fetch(f), chave = g.ok ? (await g.json()).chave : null
   console.log(`Notificações no banco: ${b.notificacoes ? 'sim' : 'NÃO'} | pg_net e pg_cron: ${b.extensoes} de 2`)
   console.log(`Função de envio: ${chave ? 'respondendo' : `NÃO (${g.status})`} | sem o segredo ela recusa: ${(await (await fetch(f, { method: 'POST' })).text()).includes('não autorizado') ? 'sim' : 'NÃO'}`)
+  // token bem formado, mas de nenhuma catraca: passa pelo banco e tem de ser recusado
+  const c = await fetch(`${URL_PROJETO}/functions/v1/catraca-push/${'0'.repeat(32)}/${Math.floor(Date.now() / 1000)}/push`)
+  console.log(`Função da catraca: ${c.status === 404 && (await c.text()) === 'nao encontrado' ? 'respondendo' : `NÃO (${c.status})`}`)
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -113,6 +113,10 @@ for (const papel of ['authenticated','anon']) { await db.exec(`set role ${papel}
   await db.exec('reset role') }
 await db.exec('set role service_role'); await q('select segredo from push_config'); await q('select * from pegar_notificacoes(1)'); ok += 2; await db.exec('reset role'); await como()
 
+// a direção vê o contato direto da catraca, mas nunca a senha dela
+await db.exec('set role authenticated'); await q('select nuvem_contato_em, token_agente from catracas'); ok++
+await falha('senha da catraca', 'select senha from catracas'); await db.exec('reset role')
+
 // um erro na notificação nunca derruba o que a pessoa fez
 await db.exec('alter table notificacoes_fila rename to fila_quebrada'); await aviso({ titulo: 'Vai mesmo assim' }); conf('erro não bloqueia', (await q(`select count(*)::int c from avisos where titulo='Vai mesmo assim'`))[0].c, 1); await db.exec('alter table fila_quebrada rename to notificacoes_fila')
 // rodar o arquivo de novo, como acontece a cada atualização, não pode apagar nada

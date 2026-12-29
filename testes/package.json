@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "banco": "node banco.mjs",
-    "funcao": "node funcao.mjs"
+    "funcao": "node funcao.mjs",
+    "push": "node push.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.4"

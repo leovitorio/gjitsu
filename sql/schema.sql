@@ -2191,6 +2191,11 @@ alter table public.catracas add column if not exists ultimo_log_id  bigint;
 -- ambas controladas). O agente grava aqui.
 alter table public.catracas add column if not exists fsm_normal text;
 
+-- Conexão direta (modo Push): a própria catraca chama a função catraca-push pela
+-- internet, sem agente. A função anota aqui cada contato dela.
+alter table public.catracas add column if not exists nuvem_contato_em timestamptz;
+comment on column public.catracas.nuvem_contato_em is 'Último contato da própria catraca com a função catraca-push (conexão direta, sem agente).';
+
 comment on column public.catracas.acesso_continuo is 'true = catraca em acesso livre (liberada para todos) até a direção desligar. O agente aplica no equipamento.';
 comment on column public.catracas.gerar_presenca  is 'Se true, cada passagem na catraca vira uma presença pendente de aprovação.';
 comment on column public.catracas.ultimo_log_id   is 'Cursor do último access_log já processado para presença; o agente só lê o que vem depois.';
@@ -10860,7 +10865,7 @@ grant  select (
          portal_id, sentido, modo, reconhecimento, token_agente, ativo,
          ultimo_contato_at, sync_solicitado_em, ultima_sync_em, ultima_sync_resultado,
          acao_solicitada, acao_solicitada_em, acao_executada_em, acao_resultado,
-         acesso_continuo, gerar_presenca, ultimo_log_id, fsm_normal,
+         acesso_continuo, gerar_presenca, ultimo_log_id, fsm_normal, nuvem_contato_em,
          created_by, created_at, updated_at
        ) on public.catracas to authenticated;
 

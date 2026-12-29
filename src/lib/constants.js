@@ -397,6 +397,8 @@ const MATRIZ = {
   gerenciarTecnicas: ['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR'],
   // a catraca (controle de acesso) é configuração da academia: da direção
   gerenciarCatracas: ['ADM', 'MESTRE_ADM', 'MESTRE'],
+  // mexe na configuração do equipamento, com a senha dele
+  conectarCatraca: ['ADM', 'MESTRE_ADM'],
   planejarTreino: ['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR', 'INSTRUTOR'],
   // o check-in é do próprio aluno; a equipe apenas consulta e ajusta
   verPresencas: ['ADM', 'MESTRE_ADM', 'MESTRE', 'PROFESSOR', 'INSTRUTOR'],

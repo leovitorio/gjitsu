@@ -4,6 +4,7 @@ import { supabase, traduzErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
+import ConectarCatraca from '../components/ConectarCatraca'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import { dataHora, limpar } from '../lib/format'
@@ -86,6 +87,7 @@ export default function Catracas() {
   const [acaoId, setAcaoId] = useState(null) // `${id}:${acao}` em andamento
 
   const podeGerir = pode('gerenciarCatracas')
+  const [conectando, setConectando] = useState(null) // catraca em teste de conexão direta
 
   // `silencioso`: a atualização automática não troca a tela pelo "Carregando…"
   const carregar = useCallback(async (silencioso = false) => {
@@ -390,6 +392,9 @@ export default function Catracas() {
                         >
                           Sincronizar
                         </Button>
+                        {pode('conectarCatraca') && (
+                          <Button size="sm" variant="ghost" icon={Wifi} onClick={() => setConectando(c)}>Testar conexão direta</Button>
+                        )}
                         <Button size="sm" variant="ghost" icon={Pencil} onClick={() => abrirEdicao(c)}>Editar</Button>
                         <Button size="sm" variant="ghost" icon={Trash2} onClick={() => excluir(c)}>Remover</Button>
                       </div>
@@ -401,6 +406,8 @@ export default function Catracas() {
           )}
         </>
       )}
+
+      {conectando && <ConectarCatraca catraca={conectando} onClose={() => setConectando(null)} />}
 
       <Modal
         open={Boolean(modal)}
