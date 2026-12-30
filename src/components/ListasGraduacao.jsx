@@ -1,22 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { carregar } from '../lib/carregar'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Award, CalendarDays, Check, CheckCircle2, ChevronRight, FileDown, MapPin, Pencil, Plus, Search, Trash2, UserPlus, Users } from 'lucide-react'
+import { ArrowLeft, Award, BellRing, CalendarDays, Check, CheckCircle2, ChevronRight, FileDown, MapPin, Pencil, Plus, Search, Trash2, UserPlus, Users } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
 import { useAcademia } from '../lib/academia'
 import { useAuth } from '../lib/auth'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import { FAIXAS, FAIXA_MAP, maxGraus } from '../lib/constants'
-import { data as fmtData, hojeISO, numero } from '../lib/format'
+import { data as fmtData, dataHora, hojeISO, numero } from '../lib/format'
 import { academiaDoCertificado, dadosDosCertificados } from './BaixarCertificado'
 import { Alert, Avatar, Badge, Belt, Button, Card, CardHead, Empty, Input, Loading, Modal, Segmented, Select, SelectMenu, TableWrap } from './ui'
 
 /*
  * A lista de graduação: quem vai graduar e para qual faixa, numa data.
  *
- * Criar a lista convida a academia inteira a confirmar presença (o banco avisa;
- * o convite não conta quem gradua). Efetivar registra todas as graduações de
+ * Criar a lista convida a academia inteira a confirmar presença, e quem entra
+ * nela é avisado, sem saber a faixa (quem avisa é o banco). Efetivar registra todas as graduações de
  * uma vez. Os certificados saem antes — a gráfica precisa de prazo — ou depois.
  */
 const ORDEM = Object.fromEntries(FAIXAS.map((f, i) => [f.valor, i]))
@@ -141,10 +141,11 @@ function FormLista({ form, setForm, academiaId, aoSalvar }) {
           {!passado && (!form.id || mudouData) && (
             <Alert tom="info" icon={Users}>
               {form.id
-                ? 'Com a nova data, todos os alunos da academia recebem outro aviso e as respostas recomeçam.'
-                : 'Ao criar, todos os alunos da academia recebem um aviso para confirmar presença. O aviso não diz quem vai graduar.'}
+                ? 'Com a nova data, todos os alunos e integrantes da academia recebem outro aviso e as respostas recomeçam.'
+                : 'Ao criar, todos os alunos e integrantes da academia recebem um aviso para confirmar presença.'}
             </Alert>
           )}
+          {passado && <Alert tom="warn" icon={CalendarDays}>Esta data já passou: ninguém será avisado. Se a graduação ainda vai acontecer, corrija a data.</Alert>}
         </form>
       )}
     </Modal>
@@ -174,6 +175,7 @@ function Lista({ listaId, academiaId }) {
   const [adicionando, setAdicionando] = useState(false)
   const [certificados, setCertificados] = useState(false)
   const [efetivando, setEfetivando] = useState(false)
+  const [lembrando, setLembrando] = useState(false)
 
   const carregar = useCallback(async () => {
     const [l, i, p] = await Promise.all([
@@ -228,6 +230,8 @@ function Lista({ listaId, academiaId }) {
 
   const edita = aberta && pode('graduar')
   const vao = itens.filter((i) => presencas.get(i.aluno_id) !== false)
+  const passou = aberta && lista.data < hojeISO()
+  const semResposta = membros.filter((m) => !presencas.has(m.aluno_id)).length
   const conta = {
     sim: membros.filter((m) => presencas.get(m.aluno_id) === true).length,
     nao: membros.filter((m) => presencas.get(m.aluno_id) === false).length,
@@ -259,6 +263,26 @@ function Lista({ listaId, academiaId }) {
       else n.set(userId, vai)
       return n
     })
+  }
+
+  async function lembrar() {
+    const ok = await confirmar({
+      titulo: 'Reenviar o aviso?',
+      item: `${numero(semResposta)} pessoa(s) sem resposta`,
+      mensagem: 'Só quem ainda não respondeu recebe a notificação para confirmar presença.',
+      tom: 'ok',
+      icone: BellRing,
+      confirmar: 'Reenviar',
+    })
+    if (!ok) return
+    setLembrando(true)
+    const { data, error } = await supabase.rpc('lembrar_graduacao', { p_lista: listaId })
+    setLembrando(false)
+    if (error) return toastErro(traduzErro(error))
+    const fora = data.sem_resposta - data.avisados
+    if (!data.avisados) toastErro('Ninguém recebeu: quem falta responder não ativou as notificações no aparelho.')
+    else sucesso(`Aviso reenviado para ${numero(data.avisados)} pessoa(s).${fora ? ` Outras ${numero(fora)} não ativaram as notificações.` : ''}`)
+    carregar()
   }
 
   async function excluir() {
@@ -331,10 +355,18 @@ function Lista({ listaId, academiaId }) {
           <div className="row" style={{ gap: 8 }}>
             {edita && <Button icon={UserPlus} variant={itens.length ? 'default' : 'primary'} onClick={() => setAdicionando(true)}>Adicionar alunos</Button>}
             {vao.length > 0 && pode('graduar') && <Button icon={FileDown} onClick={() => setCertificados(true)}>Certificados</Button>}
+            {edita && !passou && semResposta > 0 && <Button icon={BellRing} loading={lembrando} onClick={lembrar}>Reenviar para sem resposta ({numero(semResposta)})</Button>}
             {edita && vao.length > 0 && <Button variant="primary" icon={CheckCircle2} loading={efetivando} onClick={efetivar}>Efetivar graduação</Button>}
           </div>
         )}
       </Card>
+
+      {edita && passou && (
+        <Alert tom="warn" icon={CalendarDays}>
+          <b>A data desta graduação já passou, por isso ninguém é avisado.</b> Se ela já aconteceu, é só efetivar. Se ainda vai
+          acontecer, corrija a data no lápis: o aviso sai na hora para toda a academia.
+        </Alert>
+      )}
 
       {aberta && (
         <Segmented value={aba} onChange={setAba} options={[
@@ -344,7 +376,7 @@ function Lista({ listaId, academiaId }) {
       )}
 
       {aberta && aba === 'PRESENCA' ? (
-        <Presencas membros={membros} presencas={presencas} conta={conta} edita={edita} responder={responder} listados={new Set(itens.map((i) => i.aluno_id))} />
+        <Presencas membros={membros} presencas={presencas} conta={conta} lembrete={lista.lembrete_em} edita={edita} responder={responder} listados={new Set(itens.map((i) => i.aluno_id))} />
       ) : (
         <Card>
           {itens.length === 0 ? (
@@ -410,7 +442,7 @@ function Lista({ listaId, academiaId }) {
       <FormLista form={form} setForm={setForm} academiaId={academiaId} aoSalvar={carregar} />
       {adicionando && (
         <Adicionar membros={membros} jaEstao={new Set(itens.map((i) => i.aluno_id))} listaId={listaId}
-          podePreta={pode('graduarFaixaPreta')} onClose={() => setAdicionando(false)} aoSalvar={() => { setAdicionando(false); carregar() }} />
+          podePreta={pode('graduarFaixaPreta')} avisa={!passou} onClose={() => setAdicionando(false)} aoSalvar={() => { setAdicionando(false); carregar() }} />
       )}
       {certificados && <Certificados lista={lista} itens={vao} academiaId={academiaId} onClose={() => setCertificados(false)} />}
     </>
@@ -420,7 +452,7 @@ function Lista({ listaId, academiaId }) {
 const SeloPresenca = ({ vai }) =>
   vai == null ? <span className="dim">Sem resposta</span> : <Badge tom={vai ? 'ok' : undefined}>{vai ? 'Vai' : 'Não vai'}</Badge>
 
-function Presencas({ membros, presencas, conta, edita, responder, listados }) {
+function Presencas({ membros, presencas, conta, lembrete, edita, responder, listados }) {
   const [filtro, setFiltro] = useState('')
   const [busca, setBusca] = useState('')
   const de = (m) => { const v = presencas.get(m.aluno_id); return v == null ? 'PENDENTE' : v ? 'SIM' : 'NAO' }
@@ -442,6 +474,7 @@ function Presencas({ membros, presencas, conta, edita, responder, listados }) {
           { value: 'NAO', label: `Não vão (${numero(conta.nao)})` },
           { value: 'PENDENTE', label: `Sem resposta (${numero(membros.length - conta.sim - conta.nao)})` },
         ]} />
+        {lembrete && <span className="small dim">Aviso reenviado em {dataHora(lembrete)}</span>}
       </div>
       <Card>
         {visiveis.length === 0 ? <Empty icon={Users} title="Ninguém neste filtro">Tente outro nome ou filtro.</Empty> : (
@@ -466,7 +499,7 @@ function Presencas({ membros, presencas, conta, edita, responder, listados }) {
   )
 }
 
-function Adicionar({ membros, jaEstao, listaId, podePreta, onClose, aoSalvar }) {
+function Adicionar({ membros, jaEstao, listaId, podePreta, avisa, onClose, aoSalvar }) {
   const { sucesso, erro: toastErro } = useToast()
   const [marcados, setMarcados] = useState(() => new Set())
   const [busca, setBusca] = useState('')
@@ -525,6 +558,7 @@ function Adicionar({ membros, jaEstao, listaId, podePreta, onClose, aoSalvar }) 
           </div>
           <Segmented value={filtro} onChange={setFiltro} options={[{ valor: 'PRONTOS', label: 'Prontos' }, { valor: 'TODOS', label: 'Todos' }]} />
         </div>
+        {avisa && <p className="small dim">Cada aluno adicionado recebe um aviso de que está na lista, sem dizer a faixa.</p>}
         {visiveis.length === 0 ? (
           <Empty icon={Users} title="Ninguém aqui">
             {filtro === 'PRONTOS' ? 'Ninguém atingiu o que a matriz pede. Veja em Todos: a decisão é do mestre.' : 'Todos já estão na lista ou nenhum nome combina.'}

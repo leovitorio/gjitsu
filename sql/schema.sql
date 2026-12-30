@@ -13330,7 +13330,8 @@ to service_role;
 --
 -- A equipe monta a LISTA (quem vai graduar e para qual faixa). Ao criá-la, a
 -- academia INTEIRA é convidada a confirmar presença — quem gradua e quem vai
--- assistir —, e o convite não conta quem está na lista. No dia ela é
+-- assistir. Quem entra na lista recebe também o aviso de que está nela, sem
+-- dizer a faixa, que é surpresa. No dia ela é
 -- EFETIVADA: todas as graduações entram no histórico de uma vez, ou nenhuma.
 --
 -- O certificado não é guardado: é desenhado no aparelho com os dados da
@@ -13348,6 +13349,7 @@ create table if not exists public.graduacao_listas (
   efetivada_por uuid references public.profiles (id) on delete set null,
   created_at    timestamptz not null default now()
 );
+alter table public.graduacao_listas add column if not exists lembrete_em timestamptz; -- último reenvio (16.2)
 create index if not exists graduacao_listas_academia_idx on public.graduacao_listas (academia_id, data desc);
 
 create table if not exists public.graduacao_lista_itens (
@@ -13542,6 +13544,92 @@ create trigger lista_mudou_data after update of data on public.graduacao_listas
   for each row when (old.data is distinct from new.data)
   execute function public.tg_lista_convidar();
 
+-- Entrou na lista: a pessoa é avisada, um aviso por gravação e não um por
+-- aluno. Tirar e pôr de novo não avisa outra vez (a chave é a mesma).
+create or replace function public.tg_lista_item_avisar()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_r record;
+begin
+  for v_r in
+    select l.id, l.titulo, l.data, p.user_id is not null as respondeu, array_agg(n.aluno_id) as alunos
+      from novos n
+      join public.graduacao_listas l on l.id = n.lista_id
+      left join public.graduacao_presencas p on p.lista_id = n.lista_id and p.user_id = n.aluno_id
+     where l.data >= (now() at time zone 'America/Sao_Paulo')::date
+     group by 1, 2, 3, 4
+  loop
+    perform public.notificar(v_r.alunos, 'Você está na lista de graduação',
+      v_r.titulo || ', ' || to_char(v_r.data, 'DD/MM') || '.'
+        || case when v_r.respondeu then '' else ' Confirme sua presença no app.' end,
+      '/', 'lista-graduacao:' || v_r.id || ':' || v_r.data, true);
+  end loop;
+  return null;
+exception when others then
+  raise warning 'Lista sem notificação aos incluídos: %', sqlerrm;
+  return null;
+end;
+$$;
+
+drop trigger if exists lista_item_avisar on public.graduacao_lista_itens;
+create trigger lista_item_avisar after insert on public.graduacao_lista_itens
+  referencing new table as novos
+  for each statement execute function public.tg_lista_item_avisar();
+
+-- Reenvia o convite a quem ainda não respondeu. Devolve quantos faltam
+-- responder e quantos deles o aviso alcança (os outros não ligaram as
+-- notificações): sem isso, a equipe acharia que todos receberam.
+create or replace function public.lembrar_graduacao(p_lista uuid)
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_l     public.graduacao_listas%rowtype;
+  v_ids   uuid[];
+  v_chega integer;
+begin
+  select * into v_l from public.graduacao_listas where id = p_lista for update;
+  if not found or not public.gradua_na_academia(v_l.academia_id) then
+    raise exception 'Lista de graduação não encontrada.';
+  end if;
+  if v_l.efetivada_em is not null then
+    raise exception 'Esta lista já foi efetivada.';
+  end if;
+  if v_l.data < (now() at time zone 'America/Sao_Paulo')::date then
+    raise exception 'A data desta graduação já passou. Corrija a data para avisar as pessoas.';
+  end if;
+  if v_l.lembrete_em > now() - interval '10 minutes' then
+    raise exception 'O aviso foi reenviado há poucos minutos. Espere um pouco para mandar outro.';
+  end if;
+
+  -- quem está reenviando não recebe o próprio aviso
+  select array_agg(am.user_id),
+         count(*) filter (where exists (
+           select 1 from public.push_inscricoes i
+            where i.user_id in (am.user_id, p.responsavel_id) and i.user_id is distinct from auth.uid()))
+    into v_ids, v_chega
+    from public.academia_membros am
+    join public.profiles p on p.id = am.user_id
+   where am.academia_id = v_l.academia_id and am.status = 'ATIVO' and am.user_id is distinct from auth.uid()
+     and not exists (select 1 from public.graduacao_presencas r where r.lista_id = p_lista and r.user_id = am.user_id);
+  if v_ids is null then
+    raise exception 'Todos já responderam.';
+  end if;
+
+  perform public.notificar(v_ids, 'Você vai à graduação?',
+    v_l.titulo || ', ' || to_char(v_l.data, 'DD/MM') || '. Falta confirmar sua presença no app.',
+    '/', 'convite-graduacao:' || p_lista || ':' || extract(epoch from now())::bigint, true);
+  update public.graduacao_listas set lembrete_em = now() where id = p_lista;
+  return json_build_object('sem_resposta', cardinality(v_ids), 'avisados', v_chega);
+end;
+$$;
+
 create or replace function public.meus_convites_graduacao()
 returns table (lista_id uuid, user_id uuid, nome text, proprio boolean, titulo text, data date, local text, academia text, vai boolean)
 language sql
@@ -13696,6 +13784,7 @@ revoke execute on function
   public.meus_convites_graduacao(),
   public.responder_graduacao(uuid, uuid, boolean),
   public.efetivar_lista_graduacao(uuid),
+  public.lembrar_graduacao(uuid),
   public.certificados(uuid[])
 from public, anon, authenticated;
 grant execute on function
@@ -13705,6 +13794,7 @@ grant execute on function
   public.meus_convites_graduacao(),
   public.responder_graduacao(uuid, uuid, boolean),
   public.efetivar_lista_graduacao(uuid),
+  public.lembrar_graduacao(uuid),
   public.certificados(uuid[])
 to authenticated;
 
