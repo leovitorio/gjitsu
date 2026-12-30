@@ -1,15 +1,22 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase, traduzErro } from './supabase'
 import { soltarAparelho } from './notificacoes'
+import { esquecer, outraPessoa } from './memoria'
+import { manter, useAoVivo } from './aoVivo'
+import { apagarCartao, gravarCartao, lerCartao } from './cartao'
 import { pode as podeAcao, TERMOS_VERSAO } from './constants'
 
 const AuthContext = createContext(null)
 
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(null)
-  const [profile, setProfile] = useState(null)
-  const [carregando, setCarregando] = useState(true)
+  // quem já entrou neste aparelho vê o app montado na hora (lib/cartao.js)
+  const [cartao] = useState(lerCartao)
+  const [session, setSession] = useState(cartao?.sessao ?? null)
+  const [profile, setProfile] = useState(cartao?.perfil ?? null)
+  const [carregando, setCarregando] = useState(!cartao)
   const montado = useRef(true)
+  // de quem é a sessão que está na tela
+  const quem = useRef(cartao?.id ?? null)
 
   /*
    * O perfil vem por FUNÇÃO, não por `select *`.
@@ -32,31 +39,61 @@ export function AuthProvider({ children }) {
       // banco desatualizado é o caso mais provável aqui: a função nasceu com a
       // seção 12 do schema. traduzErro já diz "rode o sql/schema.sql".
       console.error('Falha ao carregar perfil:', traduzErro(error))
-      setProfile(null)
+      // sem internet por um instante, o que já está na tela continua valendo
+      setProfile((p) => (p?.id === userId ? p : null))
       return null
     }
-    if (montado.current) setProfile(data ?? null)
+    // conta recém-criada, ainda sem perfil: a próxima tentativa tem de ir ao banco
+    if (!data) esquecer(['profiles'])
+    if (montado.current && quem.current === userId) {
+      setProfile((p) => manter(p, data ?? null))
+      if (data) gravarCartao(userId, { perfil: data })
+    }
     return data ?? null
   }, [])
 
   useEffect(() => {
     montado.current = true
 
-    supabase.auth.getSession().then(async ({ data }) => {
+    /*
+     * O Supabase repete "entrou" a cada volta ao app e a cada renovação da
+     * sessão. Só há o que carregar quando a PESSOA muda: antes, trocar de aba
+     * buscava o perfil de novo e redesenhava o app inteiro.
+     */
+    const receber = (nova) => {
       if (!montado.current) return
-      setSession(data.session ?? null)
-      if (data.session?.user) await carregarPerfil(data.session.user.id)
-      if (montado.current) setCarregando(false)
-    })
-
-    const { data: sub } = supabase.auth.onAuthStateChange(async (evento, novaSessao) => {
-      if (!montado.current) return
-      setSession(novaSessao)
-      if (novaSessao?.user) {
-        if (evento !== 'TOKEN_REFRESHED') await carregarPerfil(novaSessao.user.id)
-      } else {
-        setProfile(null)
+      const id = nova?.user?.id ?? null
+      // sessão recusada antes de a tela montar: ninguém aqui, mas o cartão ficou
+      if (!id) apagarCartao()
+      if (id && id === quem.current) return
+      if (id !== quem.current) {
+        outraPessoa()
+        apagarCartao()
       }
+      quem.current = id
+      setSession(nova ?? null)
+      if (!id) {
+        setProfile(null)
+        setCarregando(false)
+        return
+      }
+      setCarregando(true)
+      // fora do aviso do Supabase: consultar dentro dele pode travar o login
+      setTimeout(async () => {
+        await carregarPerfil(id)
+        if (montado.current) setCarregando(false)
+      }, 0)
+    }
+
+    if (quem.current) carregarPerfil(quem.current)
+    supabase.auth.getSession().then(({ data, error }) => {
+      // sem internet não dá para renovar a sessão, mas a pessoa não saiu da conta
+      if (!data.session && quem.current && error?.name === 'AuthRetryableFetchError') return
+      receber(data.session)
+    })
+    const { data: sub } = supabase.auth.onAuthStateChange((evento, nova) => {
+      // na abertura, quem responde é o getSession acima
+      if (evento !== 'INITIAL_SESSION') receber(nova)
     })
 
     return () => {
@@ -64,6 +101,8 @@ export function AuthProvider({ children }) {
       sub.subscription.unsubscribe()
     }
   }, [carregarPerfil])
+
+  useAoVivo(() => { if (quem.current) carregarPerfil(quem.current) }, ['profiles', 'academia_membros'])
 
   /**
    * Cadastro sem confirmação de e-mail: cria e já entra.
@@ -152,6 +191,9 @@ export function AuthProvider({ children }) {
     // antes do signOut: retirar o aparelho do servidor exige estar logado
     await soltarAparelho()
     await supabase.auth.signOut()
+    outraPessoa()
+    apagarCartao()
+    quem.current = null
     setProfile(null)
     setSession(null)
   }, [])

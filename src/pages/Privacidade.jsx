@@ -219,7 +219,8 @@ export default function Privacidade() {
             <p>
               Se você ativar as <b>notificações no celular</b>, elas passam pelo serviço do seu
               próprio aparelho ou navegador (Google, Apple, Mozilla ou Microsoft). O conteúdo vai
-              cifrado: só o seu aparelho consegue ler. Dá para desligar quando quiser em Meu perfil.
+              cifrado: só o seu aparelho consegue ler. Dá para desligar quando quiser em Meu perfil. As
+              mesmas mensagens ficam no sininho do app por 60 dias, e só você as vê.
             </p>
             <p className="small">
               Por estarem fora do país, há <b>transferência internacional de dados</b> (arts. 33 a

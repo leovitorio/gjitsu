@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
@@ -122,9 +123,7 @@ export default function CheckinClass() {
     [paraRegistrar, minhas, pendentes, aprovadas],
   )
 
-  const carregar = useCallback(async () => {
-    setCarregando(true)
-
+  const buscar = useCallback(async (vale) => {
     const consultas = [
       supabase.rpc('minhas_aulas_para_registrar'),
       supabase
@@ -176,6 +175,7 @@ export default function CheckinClass() {
     }
 
     const r = await Promise.all(consultas)
+    if (!vale(...r)) return
     let i = 0
 
     const lista = r[i++]
@@ -184,10 +184,14 @@ export default function CheckinClass() {
     setMinhas(r[i++].data ?? [])
 
     if (academiaId && podeAprovar) {
-      setPendentes(r[i++].data ?? [])
+      const paraAprovar = r[i++].data ?? []
+      setPendentes(paraAprovar)
+      // o que continua na lista continua marcado
+      setMarcadas((m) => new Set(paraAprovar.map((x) => x.id).filter((id) => m.has(id))))
       setAprovadas(r[i++].data ?? [])
     } else {
       setPendentes([])
+      setMarcadas(new Set())
       setAprovadas([])
     }
 
@@ -197,11 +201,10 @@ export default function CheckinClass() {
       setValores(Object.fromEntries((r[i++].data ?? []).map((v) => [v.professor_id, v])))
     }
 
-    setMarcadas(new Set())
     setCarregando(false)
   }, [academiaId, profile?.id, de, ate, podeAprovar, podeValores, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['aulas_ministradas', 'professor_valores', 'horarios', 'horario_professores', 'presencas', 'academia_membros'], setCarregando)
 
   /*
    * O histórico do combinado, carregado quando o modal de valor abre.

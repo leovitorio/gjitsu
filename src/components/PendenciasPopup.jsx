@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, CreditCard, TriangleAlert } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
+import { manter, useAoVivo } from '../lib/aoVivo'
 import { competencia, moeda, numero } from '../lib/format'
 import { Alert, Button } from './ui'
 
@@ -49,19 +50,19 @@ export default function PendenciasPopup() {
 
   const [linhas, setLinhas] = useState([])
   const [fechado, setFechado] = useState(false)
-  const buscou = useRef(false)
 
   const buscar = useCallback(async () => {
-    if (!profile?.id || buscou.current) return
-    buscou.current = true
-
+    if (!profile?.id) return
     const { data: lista, error } = await supabase.rpc('minhas_pendencias')
     // banco ainda sem a função (schema não rodado): sem pop-up, sem erro na cara
     if (error) return
-    setLinhas(lista ?? [])
+    setLinhas((l) => manter(l, lista ?? []))
   }, [profile?.id])
 
   useEffect(() => { buscar() }, [buscar])
+  // pagou com o aviso na tela: ele some. Mas não abre por cima de quem já está
+  // usando o app; para isso existe o sininho
+  useAoVivo(() => { if (linhas.length) buscar() }, ['mensalidades'])
 
   // o fundo não rola por trás do pop-up
   const aberto = linhas.length > 0 && !fechado && !jaFechou(assinatura(linhas))

@@ -26,6 +26,8 @@
 --   13. Trava do check-in por inadimplência
 --   14. Notificações no celular (push)
 --   15. Cobrança da assinatura por Pix (Mercado Pago)
+--   16. Listas de graduação e certificados
+--   17. Abertura rápida, sininho e tempo real
 -- ============================================================================
 
 
@@ -3470,6 +3472,9 @@ begin
              where pr.aluno_id = b.uid
                and pr.presente
                and fx.academia_id = p_academia
+               -- a folga de uma semana deixa o índice (aluno, data) descartar o
+               -- histórico antigo sem perder check-in lançado depois ou antes da aula
+               and pr.checkin_em >= coalesce(b.b_ultima + 1, b.b_entrada) - 7
                and au.data >= coalesce(b.b_ultima + 1, b.b_entrada))                 as c_checkins,
            (extract(year  from age(v_hoje, coalesce(b.b_ultima, b.b_entrada))) * 12
           + extract(month from age(v_hoje, coalesce(b.b_ultima, b.b_entrada))))::integer as c_meses,
@@ -6444,6 +6449,10 @@ begin
   values (p_aviso, auth.uid(), public.aviso_ciclo(v_a))
   on conflict do nothing;
 
+  -- o sininho não conta de novo o que a pessoa acabou de ler
+  update public.notificacoes_fila set lida_em = now()
+   where user_id = auth.uid() and lida_em is null and chave like 'aviso:' || p_aviso || ':%';
+
   return true;
 end;
 $$;
@@ -6744,6 +6753,13 @@ begin
      and lido_em is null;
 
   get diagnostics v_n = row_count;
+
+  update public.notificacoes_fila n set lida_em = now()
+    from public.feedbacks f
+   where n.user_id = auth.uid() and n.lida_em is null
+     and f.aluno_id = v_alvo and split_part(n.chave, ':', 1) = 'feedback'
+     and split_part(n.chave, ':', 2) = f.id::text;
+
   return v_n;
 end;
 $$;
@@ -9293,12 +9309,9 @@ select
   -- desde quando participa desta academia: no controle de mensalidades, o mês
   -- anterior à entrada não aparece como atraso
   am.created_at as membro_desde,
-  (select count(*) from public.presencas pr where pr.aluno_id = p.id and pr.presente)            as total_presencas,
-  (select max(pr.checkin_em) from public.presencas pr where pr.aluno_id = p.id and pr.presente)  as ultimo_checkin,
-  (select count(*) from public.presencas pr
-     join public.aulas au on au.id = pr.aula_id
-    where pr.aluno_id = p.id and pr.presente
-      and au.data >= current_date - 30)                                                          as presencas_30d,
+  fq.total  as total_presencas,
+  fq.ultimo as ultimo_checkin,
+  fq.mes    as presencas_30d,
   -- -------------------------------------------------------------------------
   -- A MENSALIDADE de quem treina — a coluna "Mensalidade" da lista de alunos.
   --
@@ -9346,7 +9359,16 @@ select
 from public.academia_membros am
 join public.profiles  p on p.id = am.user_id
 join public.academias a on a.id = am.academia_id
-left join public.filiais f on f.id = am.filial_id;
+left join public.filiais f on f.id = am.filial_id
+-- os três números de presença numa leitura só
+left join lateral (
+  select count(*) as total,
+         max(pr.checkin_em) as ultimo,
+         count(*) filter (where pr.checkin_em >= current_date - 40
+                            and exists (select 1 from public.aulas au where au.id = pr.aula_id and au.data >= current_date - 30)) as mes
+    from public.presencas pr
+   where pr.aluno_id = p.id and pr.presente
+) fq on true;
 
 -- ---------------------------------------------------------------------------
 -- As presenças com tudo que a conferência precisa numa linha só.
@@ -9722,10 +9744,10 @@ drop policy if exists profiles_select on public.profiles;
 create policy profiles_select on public.profiles
   for select to authenticated
   using (
-    id = auth.uid()
+    id = (select auth.uid())
     -- o dependente é administrado pelo responsável: ele enxerga sempre
-    or responsavel_id = auth.uid()
-    or public.is_adm()
+    or responsavel_id = (select auth.uid())
+    or (select public.is_adm())
     -- a equipe enxerga quem treina na academia dela
     or exists (
       select 1 from public.academia_membros am
@@ -9789,8 +9811,8 @@ drop policy if exists academias_select on public.academias;
 create policy academias_select on public.academias
   for select to authenticated
   using (
-    public.is_adm()
-    or dono_id = auth.uid()
+    (select public.is_adm())
+    or dono_id = (select auth.uid())
     or id in (select public.minhas_academias())
   );
 
@@ -9840,7 +9862,7 @@ drop policy if exists academia_membros_select on public.academia_membros;
 create policy academia_membros_select on public.academia_membros
   for select to authenticated
   using (
-    user_id = auth.uid()
+    user_id = (select auth.uid())
     or user_id in (select public.meus_dependentes())
     or academia_id in (select public.minhas_academias())
   );
@@ -9869,7 +9891,7 @@ create policy academia_membros_delete on public.academia_membros
 drop policy if exists membros_select on public.membros;
 create policy membros_select on public.membros
   for select to authenticated
-  using (user_id = auth.uid() or filial_id in (select public.minhas_filiais()));
+  using (user_id = (select auth.uid()) or filial_id in (select public.minhas_filiais()));
 
 drop policy if exists membros_insert on public.membros;
 create policy membros_insert on public.membros
@@ -9892,7 +9914,7 @@ create policy membros_delete on public.membros
 drop policy if exists horarios_select on public.horarios;
 create policy horarios_select on public.horarios
   for select to authenticated
-  using (filial_id in (select public.minhas_filiais()) or filial_id = public.minha_filial());
+  using (filial_id in (select public.minhas_filiais()) or filial_id = (select public.minha_filial()));
 
 drop policy if exists horarios_insert on public.horarios;
 create policy horarios_insert on public.horarios
@@ -9923,9 +9945,9 @@ drop policy if exists horprof_select on public.horario_professores;
 create policy horprof_select on public.horario_professores
   for select to authenticated
   using (
-    professor_id = auth.uid()
+    professor_id = (select auth.uid())
     or public.filial_do_horario(horario_id) in (select public.minhas_filiais())
-    or public.filial_do_horario(horario_id) = public.minha_filial()
+    or public.filial_do_horario(horario_id) = (select public.minha_filial())
   );
 
 drop policy if exists horprof_write  on public.horario_professores;
@@ -9950,7 +9972,7 @@ create policy horprof_delete on public.horario_professores
 drop policy if exists aulas_select on public.aulas;
 create policy aulas_select on public.aulas
   for select to authenticated
-  using (filial_id in (select public.minhas_filiais()) or filial_id = public.minha_filial());
+  using (filial_id in (select public.minhas_filiais()) or filial_id = (select public.minha_filial()));
 
 drop policy if exists aulas_write  on public.aulas;
 drop policy if exists aulas_insert on public.aulas;
@@ -9977,10 +9999,17 @@ drop policy if exists presencas_select on public.presencas;
 create policy presencas_select on public.presencas
   for select to authenticated
   using (
-    aluno_id = auth.uid()
+    aluno_id = (select auth.uid())
     -- o responsável acompanha a frequência do dependente
     or aluno_id in (select public.meus_dependentes())
-    or public.filial_da_aula(aula_id) in (select public.minhas_filiais())
+    -- a consulta fica DENTRO da regra (e não numa função) porque esta é a tabela
+    -- que mais cresce: uma chamada de função por check-in lido travava a lista
+    -- de alunos de uma academia com um ano de uso
+    or exists (
+      select 1 from public.aulas a
+       where a.id = public.presencas.aula_id
+         and a.filial_id in (select public.minhas_filiais())
+    )
   );
 
 drop policy if exists presencas_write  on public.presencas;
@@ -10035,7 +10064,7 @@ drop policy if exists presenca_tecnicas_select on public.presenca_tecnicas;
 create policy presenca_tecnicas_select on public.presenca_tecnicas
   for select to authenticated
   using (
-    aluno_id = auth.uid()
+    aluno_id = (select auth.uid())
     or aluno_id in (select public.meus_dependentes())
     or (academia_id is not null and academia_id in (select public.minhas_academias()))
   );
@@ -10061,9 +10090,9 @@ drop policy if exists graduacoes_select on public.graduacoes;
 create policy graduacoes_select on public.graduacoes
   for select to authenticated
   using (
-    aluno_id = auth.uid()
+    aluno_id = (select auth.uid())
     or aluno_id in (select public.meus_dependentes())
-    or public.is_adm()
+    or (select public.is_adm())
     or (academia_id is not null and academia_id in (select public.minhas_academias()))
     or exists (select 1 from public.academia_membros am
                 where am.user_id = public.graduacoes.aluno_id
@@ -10122,7 +10151,7 @@ drop policy if exists contratos_select on public.contratos;
 create policy contratos_select on public.contratos
   for select to authenticated
   using (
-    aluno_id = auth.uid()
+    aluno_id = (select auth.uid())
     -- quem paga é o responsável: ele precisa ver o contrato do dependente
     or aluno_id in (select public.meus_dependentes())
     -- por filial, só quem cuida do financeiro (ver filiais_do_financeiro)
@@ -10154,7 +10183,7 @@ drop policy if exists mensalidades_select on public.mensalidades;
 create policy mensalidades_select on public.mensalidades
   for select to authenticated
   using (
-    aluno_id = auth.uid()
+    aluno_id = (select auth.uid())
     or aluno_id in (select public.meus_dependentes())
     or filial_id in (select public.filiais_do_financeiro())
   );
@@ -10214,7 +10243,7 @@ create policy avisos_delete on public.avisos
 drop policy if exists aviso_leituras_select on public.aviso_leituras;
 create policy aviso_leituras_select on public.aviso_leituras
   for select to authenticated
-  using (user_id = auth.uid() or public.pode_gerir_academia(public.academia_do_aviso(aviso_id)));
+  using (user_id = (select auth.uid()) or public.pode_gerir_academia(public.academia_do_aviso(aviso_id)));
 
 drop policy if exists aviso_leituras_delete on public.aviso_leituras;
 create policy aviso_leituras_delete on public.aviso_leituras
@@ -10253,7 +10282,7 @@ drop policy if exists solicitacoes_select on public.solicitacoes;
 create policy solicitacoes_select on public.solicitacoes
   for select to authenticated
   using (
-    user_id = auth.uid()
+    user_id = (select auth.uid())
     or user_id in (select public.meus_dependentes())
     or public.pode_gerir_academia(academia_id)
     or (filial_id is not null and public.pode_gerir_filial(filial_id))
@@ -10454,7 +10483,7 @@ create policy produtos_delete on public.produtos
 drop policy if exists pedidos_loja_select on public.pedidos_loja;
 create policy pedidos_loja_select on public.pedidos_loja
   for select to authenticated
-  using (user_id = auth.uid() or public.pode_gerir_academia(academia_id));
+  using (user_id = (select auth.uid()) or public.pode_gerir_academia(academia_id));
 
 drop policy if exists pedidos_loja_update on public.pedidos_loja;
 create policy pedidos_loja_update on public.pedidos_loja
@@ -10474,7 +10503,7 @@ create policy pedidos_loja_delete on public.pedidos_loja
 drop policy if exists anuncios_select on public.anuncios;
 create policy anuncios_select on public.anuncios
   for select to authenticated
-  using (user_id = auth.uid() or public.is_adm());
+  using (user_id = (select auth.uid()) or (select public.is_adm()));
 
 drop policy if exists anuncios_insert on public.anuncios;
 create policy anuncios_insert on public.anuncios
@@ -10499,7 +10528,7 @@ drop policy if exists trancamentos_select on public.trancamentos;
 create policy trancamentos_select on public.trancamentos
   for select to authenticated
   using (
-    aluno_id = auth.uid()
+    aluno_id = (select auth.uid())
     or aluno_id in (select public.meus_dependentes())
     or exists (select 1 from public.filiais f
                 where f.academia_id = public.trancamentos.academia_id
@@ -10563,7 +10592,7 @@ create policy planos_sistema_delete on public.planos_sistema
 drop policy if exists assinaturas_select on public.assinaturas;
 create policy assinaturas_select on public.assinaturas
   for select to authenticated
-  using (user_id = auth.uid() or public.is_adm());
+  using (user_id = (select auth.uid()) or (select public.is_adm()));
 
 drop policy if exists assinaturas_insert on public.assinaturas;
 create policy assinaturas_insert on public.assinaturas
@@ -10660,7 +10689,7 @@ create policy lanc_rec_delete on public.lancamentos_recorrentes
 drop policy if exists aulas_ministradas_select on public.aulas_ministradas;
 create policy aulas_ministradas_select on public.aulas_ministradas
   for select to authenticated
-  using (professor_id = auth.uid() or public.pode_gerir_academia(academia_id));
+  using (professor_id = (select auth.uid()) or public.pode_gerir_academia(academia_id));
 
 drop policy if exists aulas_ministradas_update on public.aulas_ministradas;
 create policy aulas_ministradas_update on public.aulas_ministradas
@@ -10682,7 +10711,7 @@ create policy aulas_ministradas_delete on public.aulas_ministradas
 drop policy if exists professor_valores_select on public.professor_valores;
 create policy professor_valores_select on public.professor_valores
   for select to authenticated
-  using (professor_id = auth.uid() or public.pode_gerir_academia(academia_id));
+  using (professor_id = (select auth.uid()) or public.pode_gerir_academia(academia_id));
 
 drop policy if exists professor_valores_insert on public.professor_valores;
 create policy professor_valores_insert on public.professor_valores
@@ -10712,7 +10741,7 @@ create policy professor_valores_delete on public.professor_valores
 drop policy if exists professor_valores_hist_select on public.professor_valores_hist;
 create policy professor_valores_hist_select on public.professor_valores_hist
   for select to authenticated
-  using (professor_id = auth.uid() or public.pode_gerir_academia(academia_id));
+  using (professor_id = (select auth.uid()) or public.pode_gerir_academia(academia_id));
 
 drop policy if exists professor_valores_hist_update on public.professor_valores_hist;
 create policy professor_valores_hist_update on public.professor_valores_hist
@@ -10738,7 +10767,7 @@ drop policy if exists feedbacks_select on public.feedbacks;
 create policy feedbacks_select on public.feedbacks
   for select to authenticated
   using (
-    aluno_id = auth.uid()
+    aluno_id = (select auth.uid())
     or aluno_id in (select public.meus_dependentes())
     or public.pode_dar_feedback(academia_id)
   );
@@ -11947,6 +11976,9 @@ begin
                           from public.solicitacoes so where so.user_id = any(v_ids)),
     'leituras_aviso',  (select coalesce(jsonb_agg(to_jsonb(al)), '[]'::jsonb)
                           from public.aviso_leituras al where al.user_id = any(v_ids)),
+    'notificacoes',    (select coalesce(jsonb_agg(jsonb_build_object(
+                                 'titulo', nf.titulo, 'texto', nf.corpo, 'enviada_em', nf.created_at)), '[]'::jsonb)
+                          from public.notificacoes_fila nf where nf.user_id = any(v_ids)),
     'acessos_aos_dados', (select coalesce(jsonb_agg(to_jsonb(ac)), '[]'::jsonb)
                           from public.acessos_dados ac where ac.titular_id = any(v_ids))
   ) into v_out;
@@ -12149,8 +12181,8 @@ drop policy if exists consentimentos_select on public.consentimentos;
 create policy consentimentos_select on public.consentimentos
   for select to authenticated
   using (
-    titular_id = auth.uid()
-    or public.is_adm()
+    titular_id = (select auth.uid())
+    or (select public.is_adm())
     or titular_id in (select public.meus_dependentes())
     or exists (
       select 1 from public.academia_membros am
@@ -12165,8 +12197,8 @@ drop policy if exists acessos_dados_select on public.acessos_dados;
 create policy acessos_dados_select on public.acessos_dados
   for select to authenticated
   using (
-    titular_id = auth.uid()
-    or public.is_adm()
+    titular_id = (select auth.uid())
+    or (select public.is_adm())
     or titular_id in (select public.meus_dependentes())
   );
 
@@ -12284,7 +12316,8 @@ update public.academias
 -- O que depende do relógio (aviso programado, mensalidade vencendo) entra pela
 -- rotina_notificacoes, chamada pelo pg_cron a cada 10 minutos.
 --
--- Só entra na fila quem ativou as notificações em algum aparelho. E notificação
+-- Todo mundo recebe no sininho do app (seção 17); para o celular vai só a de quem
+-- ativou as notificações em algum aparelho. E notificação
 -- é acessório: todo gatilho daqui engole o próprio erro, para nunca impedir a
 -- publicação do aviso ou o registro do pedido.
 --
@@ -12342,8 +12375,19 @@ create index if not exists notificacoes_fila_pendentes_idx
   on public.notificacoes_fila (created_at) where enviada_em is null;
 -- o que o serviço de push respondeu quando recusou, para dar para investigar
 alter table public.notificacoes_fila add column if not exists erro text;
+-- O sininho do app lê esta mesma tabela. O que já existia quando a coluna
+-- nasceu entra como lido: o contador começa do zero.
+do $$
+begin
+  if not exists (select 1 from information_schema.columns
+                  where table_schema = 'public' and table_name = 'notificacoes_fila' and column_name = 'lida_em') then
+    alter table public.notificacoes_fila add column lida_em timestamptz;
+    update public.notificacoes_fila set lida_em = created_at;
+  end if;
+end $$;
+create index if not exists notificacoes_fila_user_idx on public.notificacoes_fila (user_id, created_at desc);
 
-comment on table public.notificacoes_fila is 'Notificações a enviar e as enviadas nos últimos 60 dias (é o que evita repetir).';
+comment on table public.notificacoes_fila is 'Notificações de cada pessoa nos últimos 60 dias: o sininho do app e a fila de envio ao celular.';
 
 -- Ninguém lê estas tabelas pela API: a tela usa as duas RPCs abaixo, e a função
 -- de envio entra como service_role. O REVOKE é necessário por causa do
@@ -12463,7 +12507,7 @@ set search_path = public
 as $$
 begin
   -- a rotina põe muita gente de uma vez e chama a função uma vez só, no fim
-  if coalesce(current_setting('gjitsu.em_lote', true), '') <> 'sim' and exists (select 1 from novas) then
+  if coalesce(current_setting('gjitsu.em_lote', true), '') <> 'sim' and exists (select 1 from novas where enviada_em is null) then
     perform public.disparar_notificacoes();
   end if;
   return null;
@@ -12488,8 +12532,10 @@ language sql
 security definer
 set search_path = public
 as $$
-  insert into public.notificacoes_fila (user_id, titulo, corpo, url, chave)
-  select distinct on (x.quem, x.chave) x.quem, left(p_titulo, 80), left(x.corpo, 180), p_url, x.chave
+  insert into public.notificacoes_fila (user_id, titulo, corpo, url, chave, enviada_em)
+  select distinct on (x.quem, x.chave) x.quem, left(p_titulo, 80), left(x.corpo, 180), p_url, x.chave,
+         -- sem aparelho ativado não há o que enviar: fica só no sininho
+         case when not exists (select 1 from public.push_inscricoes i where i.user_id = x.quem) then now() end
     from (
       select u as quem, p_corpo as corpo, p_chave as chave from unnest(p_usuarios) u
       union all
@@ -12498,7 +12544,7 @@ as $$
        where p_responsavel and p.id = any (p_usuarios) and p.responsavel_id is not null
     ) x
    where x.quem is distinct from auth.uid()
-     and exists (select 1 from public.push_inscricoes i where i.user_id = x.quem)
+     and exists (select 1 from public.profiles p where p.id = x.quem)
   on conflict (user_id, chave) do nothing;
 $$;
 
@@ -12908,7 +12954,7 @@ grant  all on public.assinatura_pagamentos to service_role;
 drop policy if exists assinatura_pagamentos_select on public.assinatura_pagamentos;
 create policy assinatura_pagamentos_select on public.assinatura_pagamentos
   for select to authenticated
-  using (user_id = auth.uid() or public.is_adm());
+  using (user_id = (select auth.uid()) or (select public.is_adm()));
 
 -- ---------------------------------------------------------------------------
 -- Abre uma cobrança. Um Pix igual que ainda vale é devolvido em vez de criar
@@ -13796,6 +13842,303 @@ grant execute on function
   public.efetivar_lista_graduacao(uuid),
   public.lembrar_graduacao(uuid),
   public.certificados(uuid[])
+to authenticated;
+
+
+-- ============================================================================
+-- 17. ABERTURA RÁPIDA, SININHO E TEMPO REAL
+--
+-- 17.1 abrir_app: tudo o que o app precisa para abrir, numa ida só ao servidor.
+-- 17.2 o sininho: o histórico das notificações de cada pessoa.
+-- 17.3 tempo real: quando uma tabela muda, o banco avisa os aparelhos abertos.
+--      O aviso diz SÓ o nome da tabela, nunca o conteúdo: cada tela busca de
+--      novo o que mostra, e a RLS continua decidindo o que cada um vê.
+-- ============================================================================
+
+-- ---------------------------------------------------------------------------
+-- 17.1 Abertura
+-- ---------------------------------------------------------------------------
+create or replace function public.meus_feedbacks_novos()
+returns table (id uuid, tipo text, mensagem text, created_at timestamptz, autor json)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select f.id, f.tipo::text, f.mensagem, f.created_at,
+         case when p.id is not null then json_build_object('nome', p.nome) end
+    from public.feedbacks f
+    left join public.profiles p on p.id = f.autor_id
+   where f.aluno_id = auth.uid() and f.lido_em is null
+   order by f.created_at desc;
+$$;
+
+create or replace function public.minhas_notificacoes(p_limite integer default 30)
+returns table (id uuid, tipo text, alvo text, titulo text, corpo text, url text, criada_em timestamptz, lida boolean)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select n.id, split_part(n.chave, ':', 1), split_part(n.chave, ':', 2), n.titulo, n.corpo, n.url, n.created_at, n.lida_em is not null
+    from public.notificacoes_fila n
+   where n.user_id = auth.uid() and n.chave not like 'teste:%'
+   order by n.created_at desc
+   limit least(greatest(coalesce(p_limite, 30), 1), 100);
+$$;
+
+create or replace function public.marcar_notificacoes_lidas()
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.notificacoes_fila set lida_em = now()
+   where user_id = auth.uid() and lida_em is null;
+$$;
+
+-- Cada parte é a MESMA função que a tela chama sozinha: nada é recalculado
+-- aqui, então a abertura não pode discordar do que vem depois.
+create or replace function public.abrir_app()
+returns jsonb
+language sql
+stable
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'meu_perfil',               public.meu_perfil(),
+    'cota_academias',           public.cota_academias(),
+    'minhas_academias_detalhe', (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.minhas_academias_detalhe() x),
+    'meus_avisos_pendentes',    (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.meus_avisos_pendentes() x),
+    'minhas_pendencias',        (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.minhas_pendencias() x),
+    'meus_feedbacks_novos',     (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.meus_feedbacks_novos() x),
+    'meus_convites_graduacao',  (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.meus_convites_graduacao() x),
+    'minhas_notificacoes',      (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.minhas_notificacoes() x)
+  );
+$$;
+
+-- Os quatro cartões da tela de Alunos numa consulta (eram quatro).
+create or replace function public.resumo_alunos(p_academia uuid)
+returns json
+language sql
+stable
+set search_path = public
+as $$
+  select json_build_object(
+    'todos',     count(*),
+    'alunos',    count(*) filter (where am.role = 'ALUNO'),
+    'pretas',    count(*) filter (where p.faixa = 'PRETA'),
+    'pendentes', count(*) filter (where exists (
+                   select 1 from public.mensalidades me
+                     join public.filiais fm on fm.id = me.filial_id
+                    where me.aluno_id = am.user_id and fm.academia_id = am.academia_id
+                      and me.status in ('PENDENTE','ATRASADA') and not me.suspensa
+                      and me.vencimento < (now() at time zone 'America/Sao_Paulo')::date)))
+    from public.academia_membros am
+    join public.profiles p on p.id = am.user_id
+   where am.academia_id = p_academia;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 17.3 Tempo real (Supabase Realtime, canais privados)
+--
+--   pessoa:<id>     o que é da pessoa ou de quem ela responde
+--   academia:<id>   o que todo integrante vê (grade, avisos, loja, treinos)
+--   equipe:<id>     o que só a equipe vê (alunos, caixa, presenças, pedidos)
+--   sistema:app     assinaturas, para o ADM
+-- ---------------------------------------------------------------------------
+create or replace function public.pode_ouvir(p_canal text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select case split_part(p_canal, ':', 1)
+    when 'pessoa'   then split_part(p_canal, ':', 2) = auth.uid()::text
+    when 'academia' then exists (select 1 from public.minhas_academias() x where x::text = split_part(p_canal, ':', 2))
+    when 'equipe'   then exists (select 1 from public.minhas_academias_equipe() x where x::text = split_part(p_canal, ':', 2))
+    when 'sistema'  then public.is_adm()
+    else false end;
+$$;
+
+create or replace function public.avisar_canais(p_canais text[], p_tabela text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c text;
+begin
+  foreach c in array coalesce(p_canais, '{}') loop
+    perform realtime.send(jsonb_build_object('t', p_tabela), 'mudou', c, true);
+  end loop;
+end;
+$$;
+
+-- Um gatilho só para todas as tabelas: os argumentos dizem o alcance, como
+-- chegar à academia e de quem é a linha. É por COMANDO, não por linha: aprovar
+-- 200 presenças gera um aviso para a equipe, não 200.
+--
+-- É acessório: um erro aqui nunca pode impedir a gravação.
+create or replace function public.tg_ao_vivo()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_canais text[];
+begin
+  execute 'select array_agg(distinct s.c) from (select null::text as c'
+    || case when tg_argv[1] <> '' then
+         format(' union select %L || (%s)::text from mudadas m', tg_argv[0] || ':', tg_argv[1]) else '' end
+    || case when tg_argv[2] <> '' then
+         format(' union select ''pessoa:'' || q.quem::text
+                    from (select distinct (%s) as id from mudadas m) x
+                    cross join lateral (select x.id as quem
+                                        union all
+                                        select p.responsavel_id from public.profiles p where p.id = x.id) q', tg_argv[2]) else '' end
+    || ') s where s.c is not null'
+    into v_canais;
+  perform public.avisar_canais(v_canais, tg_table_name::text);
+  return null;
+exception when others then
+  raise warning 'Tempo real: % não avisada: %', tg_table_name, sqlerrm;
+  return null;
+end;
+$$;
+
+-- O perfil muda a cada login (último acesso): só interessa o que aparece nas telas.
+create or replace function public.tg_ao_vivo_perfis()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_canais text[];
+begin
+  with mudou as (
+    select n.id, n.responsavel_id
+      from novas n join velhas v on v.id = n.id
+     where (n.nome, n.email, n.telefone, n.avatar_url, n.faixa, n.graus, n.role, n.status, n.academia_id, n.filial_id, n.responsavel_id)
+           is distinct from
+           (v.nome, v.email, v.telefone, v.avatar_url, v.faixa, v.graus, v.role, v.status, v.academia_id, v.filial_id, v.responsavel_id)
+  )
+  select array_agg(distinct s.c) into v_canais from (
+    select 'pessoa:' || id as c from mudou
+    union select 'pessoa:' || responsavel_id from mudou
+    union select 'equipe:' || am.academia_id from mudou join public.academia_membros am on am.user_id = mudou.id
+    -- o aluno vê o nome de quem dá aula na grade
+    union select 'academia:' || am.academia_id from mudou join public.academia_membros am on am.user_id = mudou.id and am.role <> 'ALUNO'
+  ) s where s.c is not null;
+  perform public.avisar_canais(v_canais, 'profiles');
+  return null;
+exception when others then
+  raise warning 'Tempo real: profiles não avisada: %', sqlerrm;
+  return null;
+end;
+$$;
+
+do $$
+declare
+  r record;
+  e text;
+  v_filial   constant text := '(select f.academia_id from public.filiais f where f.id = m.filial_id)';
+  v_horario  constant text := '(select f.academia_id from public.horarios h join public.filiais f on f.id = h.filial_id where h.id = m.horario_id)';
+  v_aula     constant text := '(select f.academia_id from public.aulas a join public.filiais f on f.id = a.filial_id where a.id = m.aula_id)';
+  v_plano    constant text := '(select pt.academia_id from public.planos_treino pt where pt.id = m.plano_id)';
+  v_lista    constant text := '(select l.academia_id from public.graduacao_listas l where l.id = m.lista_id)';
+begin
+  for r in
+    select * from (values
+      ('academias',               'academia', 'm.id',          'm.dono_id'),
+      ('filiais',                 'academia', 'm.academia_id', ''),
+      ('horarios',                'academia', v_filial,        ''),
+      ('horario_professores',     'academia', v_horario,       ''),
+      ('avisos',                  'academia', 'm.academia_id', ''),
+      ('tecnicas',                'academia', 'm.academia_id', ''),
+      ('planos_treino',           'academia', 'm.academia_id', ''),
+      ('plano_horarios',          'academia', v_plano,         ''),
+      ('plano_itens',             'academia', v_plano,         ''),
+      ('produtos',                'academia', 'm.academia_id', ''),
+      ('graduacao_matriz',        'academia', 'm.academia_id', ''),
+      ('graduacao_listas',        'academia', 'm.academia_id', ''),
+      ('academia_membros',        'equipe',   'm.academia_id', 'm.user_id'),
+      ('membros',                 'equipe',   v_filial,        'm.user_id'),
+      ('aviso_leituras',          'equipe',   '(select a.academia_id from public.avisos a where a.id = m.aviso_id)', 'm.user_id'),
+      ('presencas',               'equipe',   v_aula,          'm.aluno_id'),
+      ('graduacoes',              'equipe',   'm.academia_id', 'm.aluno_id'),
+      ('graduacao_lista_itens',   'equipe',   v_lista,         ''),
+      ('graduacao_presencas',     'equipe',   v_lista,         'm.user_id'),
+      ('certificado_config',      'equipe',   'm.academia_id', ''),
+      ('planos',                  'equipe',   'm.academia_id', ''),
+      ('contratos',               'equipe',   v_filial,        'm.aluno_id'),
+      ('mensalidades',            'equipe',   v_filial,        'm.aluno_id'),
+      ('trancamentos',            'equipe',   'm.academia_id', 'm.aluno_id'),
+      ('lancamentos',             'equipe',   'm.academia_id', ''),
+      ('lancamentos_recorrentes', 'equipe',   'm.academia_id', ''),
+      ('convite_links',           'equipe',   'm.academia_id', ''),
+      ('solicitacoes',            'equipe',   'm.academia_id', 'm.user_id'),
+      ('aulas_experimentais',     'equipe',   'm.academia_id', ''),
+      ('pedidos_loja',            'equipe',   'm.academia_id', 'm.user_id'),
+      ('aulas_ministradas',       'equipe',   'm.academia_id', 'm.professor_id'),
+      ('professor_valores',       'equipe',   'm.academia_id', 'm.professor_id'),
+      ('professor_valores_hist',  'equipe',   'm.academia_id', 'm.professor_id'),
+      ('feedbacks',               'equipe',   'm.academia_id', 'm.aluno_id'),
+      ('catraca_passagens',       'equipe',   'm.academia_id', ''),
+      ('assinaturas',             'sistema',  '''app''',       'm.user_id'),
+      ('assinatura_pagamentos',   'sistema',  '''app''',       'm.user_id'),
+      ('notificacoes_fila',       '',         '',              'm.user_id')
+    ) v(tabela, alcance, academia, pessoa)
+  loop
+    -- na fila de notificações só a chegada interessa: o envio também atualiza a linha
+    foreach e in array case when r.tabela = 'notificacoes_fila' then array['insert'] else array['insert', 'update', 'delete'] end loop
+      execute format('drop trigger if exists trg_ao_vivo_%s on public.%I', e, r.tabela);
+      execute format('create trigger trg_ao_vivo_%s after %s on public.%I referencing %s table as mudadas
+                        for each statement execute function public.tg_ao_vivo(%L, %L, %L)',
+                     e, e, r.tabela, case e when 'delete' then 'old' else 'new' end, r.alcance, r.academia, r.pessoa);
+    end loop;
+  end loop;
+end $$;
+
+drop trigger if exists trg_ao_vivo_update on public.profiles;
+create trigger trg_ao_vivo_update after update on public.profiles
+  referencing old table as velhas new table as novas
+  for each statement execute function public.tg_ao_vivo_perfis();
+
+-- Quem pode escutar cada canal é conferido na entrada. Sem policy de INSERT:
+-- nenhum aparelho consegue mandar aviso, só o banco.
+do $$
+begin
+  drop policy if exists gjitsu_ao_vivo on realtime.messages;
+  create policy gjitsu_ao_vivo on realtime.messages
+    for select to authenticated
+    using (extension = 'broadcast' and (select public.pode_ouvir((select realtime.topic()))));
+exception when others then
+  raise notice 'Realtime indisponível: as telas se atualizam ao voltar para elas. (%)', sqlerrm;
+end $$;
+
+revoke execute on function
+  public.meus_feedbacks_novos(),
+  public.minhas_notificacoes(integer),
+  public.marcar_notificacoes_lidas(),
+  public.abrir_app(),
+  public.resumo_alunos(uuid),
+  public.pode_ouvir(text),
+  public.avisar_canais(text[], text),
+  public.tg_ao_vivo(),
+  public.tg_ao_vivo_perfis()
+from public, anon, authenticated;
+grant execute on function
+  public.meus_feedbacks_novos(),
+  public.minhas_notificacoes(integer),
+  public.marcar_notificacoes_lidas(),
+  public.abrir_app(),
+  public.resumo_alunos(uuid),
+  public.pode_ouvir(text)
 to authenticated;
 
 

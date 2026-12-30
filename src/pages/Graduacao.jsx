@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Award, CheckCircle2, Clock, Save, Search, Sparkles, TrendingUp } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useAoVivo, useCarga } from '../lib/aoVivo'
 import { useAcademia } from '../lib/academia'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
@@ -83,17 +84,14 @@ function AbaProgresso({ academiaId, irParaMatriz }) {
   const [filtro, setFiltro] = useState('')
   const [filial, setFilial] = useState('')
 
-  useEffect(() => {
-    let vivo = true
-    setCarregando(true)
-    supabase.rpc('progresso_graduacao', { p_academia: academiaId }).then(({ data, error }) => {
-      if (!vivo) return
-      if (error) toastErro(traduzErro(error))
-      setLinhas(data ?? [])
-      setCarregando(false)
-    })
-    return () => { vivo = false }
+  const buscar = useCallback(async (vale) => {
+    const { data, error } = await supabase.rpc('progresso_graduacao', { p_academia: academiaId })
+    if (!vale({ error })) return
+    if (error) toastErro(traduzErro(error))
+    setLinhas(data ?? [])
+    setCarregando(false)
   }, [academiaId, toastErro])
+  useCarga(buscar, ['presencas', 'graduacoes', 'graduacao_matriz', 'academia_membros', 'profiles'], setCarregando)
 
   const filiais = useMemo(() => {
     const mapa = new Map()
@@ -210,12 +208,16 @@ function AbaMatriz({ academiaId, podeEditar }) {
   const [salvando, setSalvando] = useState(false)
   const [alterado, setAlterado] = useState(false)
 
-  const carregar = useCallback(async () => {
-    setCarregando(true)
+  // o que está sendo editado não é trocado pelo que chega do servidor
+  const editando = useRef(false)
+  editando.current = alterado
+
+  const buscar = useCallback(async (vale) => {
     const { data, error } = await supabase
       .from('graduacao_matriz')
       .select('faixa, grau, checkins, meses')
       .eq('academia_id', academiaId)
+    if (!vale({ error })) return
     if (error) toastErro(traduzErro(error))
     const v = {}
     for (const r of data ?? []) v[chave(r.faixa, r.grau)] = String(r.checkins ?? r.meses ?? '')
@@ -224,7 +226,8 @@ function AbaMatriz({ academiaId, podeEditar }) {
     setCarregando(false)
   }, [academiaId, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, [], setCarregando)
+  useAoVivo(() => { if (!editando.current) carregar() }, ['graduacao_matriz'])
 
   const mudar = (faixa, grau, valor) => {
     setValores((v) => ({ ...v, [chave(faixa, grau)]: valor.replace(/\D/g, '') }))

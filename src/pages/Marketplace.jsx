@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
@@ -92,21 +93,21 @@ export default function Marketplace() {
   const [detalhe, setDetalhe] = useState(null)
   const [form, setForm] = useState(null)
 
-  const carregar = useCallback(async () => {
-    setCarregando(true)
+  const buscar = useCallback(async (vale) => {
     const [mk, mine] = await Promise.all([
       supabase.rpc('marketplace'),
       autenticado && profile?.id
         ? supabase.from('anuncios').select('*').eq('user_id', profile.id).order('created_at', { ascending: false })
         : Promise.resolve({ data: [] }),
     ])
+    if (!vale(mk, mine)) return
     if (mk.error) setErro(traduzErro(mk.error))
     setItens(mk.data ?? [])
     setMeus(mine.data ?? [])
     setCarregando(false)
   }, [autenticado, profile?.id])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['anuncios'], setCarregando)
 
   const ufs = useMemo(() => [...new Set(itens.map((i) => i.uf).filter(Boolean))].sort(), [itens])
 

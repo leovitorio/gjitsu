@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Building2,
@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import ConviteGraduacao from '../components/ConviteGraduacao'
 import { ProgressoDoAluno } from '../components/ProgressoGraduacao'
 import { useAuth } from '../lib/auth'
@@ -42,80 +43,75 @@ export default function Dashboard() {
   // não participa de nenhuma academia (o ADM do sistema sempre enxerga todas)
   const semAcademia = Boolean(profile) && nenhuma && roleSistema !== 'ADM'
 
-  useEffect(() => {
-    let vivo = true
+  const buscar = useCallback(async (vale) => {
+    if (!profile?.id) return
+    const daAcademia = (q) => (academiaId ? q.eq('academia_id', academiaId) : q)
 
-    async function carregar() {
-      const daAcademia = (q) => (academiaId ? q.eq('academia_id', academiaId) : q)
+    const tarefas = [
+      supabase.rpc('dashboard_resumo', { p_academia: academiaId || null }),
+      // só o que está no ar hoje: período, dias do mês e ligado
+      daAcademia(
+        supabase
+          .from('vw_avisos')
+          .select('id, titulo, mensagem, publicado_em, fixado')
+          .eq('no_ar', true),
+      )
+        .order('fixado', { ascending: false })
+        .order('publicado_em', { ascending: false })
+        .limit(4),
+      daAcademia(
+        supabase
+          .from('vw_horarios')
+          .select('*')
+          .eq('dia_semana', hoje)
+          .eq('status', 'ATIVO'),
+      ).order('hora_inicio'),
+    ]
 
-      const tarefas = [
-        supabase.rpc('dashboard_resumo', { p_academia: academiaId || null }),
-        // só o que está no ar hoje: período, dias do mês e ligado
-        daAcademia(
-          supabase
-            .from('vw_avisos')
-            .select('id, titulo, mensagem, publicado_em, fixado')
-            .eq('no_ar', true),
-        )
-          .order('fixado', { ascending: false })
-          .order('publicado_em', { ascending: false })
+    if (aluno) {
+      tarefas.push(
+        supabase
+          .from('vw_horarios')
+          .select('*')
+          .eq('status', 'ATIVO')
+          .eq('filial_id', profile.filial_id ?? '00000000-0000-0000-0000-000000000000')
+          .order('dia_semana')
+          .order('hora_inicio'),
+        supabase
+          .from('mensalidades')
+          .select('id, competencia, valor, vencimento, status')
+          .eq('aluno_id', profile.id)
+          .order('competencia', { ascending: false })
           .limit(4),
+      )
+    } else {
+      tarefas.push(
         daAcademia(
           supabase
-            .from('vw_horarios')
-            .select('*')
-            .eq('dia_semana', hoje)
-            .eq('status', 'ATIVO'),
-        ).order('hora_inicio'),
-      ]
-
-      if (aluno) {
-        tarefas.push(
-          supabase
-            .from('vw_horarios')
-            .select('*')
-            .eq('status', 'ATIVO')
-            .eq('filial_id', profile.filial_id ?? '00000000-0000-0000-0000-000000000000')
-            .order('dia_semana')
-            .order('hora_inicio'),
-          supabase
-            .from('mensalidades')
-            .select('id, competencia, valor, vencimento, status')
-            .eq('aluno_id', profile.id)
-            .order('competencia', { ascending: false })
-            .limit(4),
+            .from('profiles')
+            .select('id, nome, faixa, graus, created_at, avatar_url')
+            .eq('role', 'ALUNO'),
         )
-      } else {
-        tarefas.push(
-          daAcademia(
-            supabase
-              .from('profiles')
-              .select('id, nome, faixa, graus, created_at, avatar_url')
-              .eq('role', 'ALUNO'),
-          )
-            .order('created_at', { ascending: false })
-            .limit(5),
-        )
-      }
-
-      const r = await Promise.all(tarefas)
-      if (!vivo) return
-
-      setResumo(r[0].data ?? null)
-      setAvisos(r[1].data ?? [])
-      setAgenda(r[2].data ?? [])
-      if (aluno) {
-        setMinhaGrade(r[3]?.data ?? [])
-        setMinhasMensalidades(r[4]?.data ?? [])
-      } else {
-        setUltimosAlunos(r[3]?.data ?? [])
-      }
-      setCarregando(false)
+          .order('created_at', { ascending: false })
+          .limit(5),
+      )
     }
 
-    if (profile?.id) carregar()
-    return () => { vivo = false }
-  }, [profile?.id, aluno, hoje, academiaId])
+    const r = await Promise.all(tarefas)
+    if (!vale(...r)) return
+
+    setResumo(r[0].data ?? null)
+    setAvisos(r[1].data ?? [])
+    setAgenda(r[2].data ?? [])
+    if (aluno) {
+      setMinhaGrade(r[3]?.data ?? [])
+      setMinhasMensalidades(r[4]?.data ?? [])
+    } else {
+      setUltimosAlunos(r[3]?.data ?? [])
+    }
+    setCarregando(false)
+  }, [profile?.id, profile?.filial_id, aluno, hoje, academiaId])
+  useCarga(buscar, ['presencas', 'academia_membros', 'mensalidades', 'horarios', 'horario_professores', 'filiais', 'profiles', 'avisos'], setCarregando)
 
   if (carregando) return <div className="page"><Loading texto="Montando seu painel…" altura={420} /></div>
 

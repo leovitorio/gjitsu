@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
   BadgeDollarSign,
@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
@@ -71,11 +72,10 @@ export default function Financeiro({ tela = 'controle' }) {
   const [baixa, setBaixa] = useState(null)
 
   /*
-   * Mensalidades e contratos são de uma FILIAL, não da academia — então o
-   * recorte vem em dois passos: primeiro as unidades da academia carregada,
-   * depois o financeiro delas.
+   * Mensalidades e contratos são de uma FILIAL, não da academia: o recorte é
+   * pela academia da unidade (`filiais!inner`), na própria consulta.
    */
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     /*
      * Sem academia carregada, a tela ainda serve a quem só PAGA: o responsável
      * que inscreveu um filho e não treina em lugar nenhum. Aqui o recorte é
@@ -83,7 +83,6 @@ export default function Financeiro({ tela = 'controle' }) {
      */
     if (!academiaId) {
       setPlanos([]); setContratos([])
-      setCarregando(true)
 
       const { data: deps } = await supabase
         .from('profiles')
@@ -92,7 +91,7 @@ export default function Financeiro({ tela = 'controle' }) {
 
       const pessoas = [profile?.id, ...(deps ?? []).map((d) => d.id)].filter(Boolean)
 
-      const { data: minhas } = pessoas.length
+      const { data: minhas, error } = pessoas.length
         ? await supabase
             .from('mensalidades')
             .select('*, aluno:profiles(nome), filial:filiais(nome)')
@@ -102,34 +101,27 @@ export default function Financeiro({ tela = 'controle' }) {
             .limit(200)
         : { data: [] }
 
+      if (!vale({ error })) return
       setMensalidades(minhas ?? [])
       setCarregando(false)
       return
     }
-    setCarregando(true)
-
-    const { data: unidades } = await supabase
-      .from('filiais')
-      .select('id')
-      .eq('academia_id', academiaId)
-
-    const ids = (unidades ?? []).map((f) => f.id)
-
     const [m, p, c, a] = await Promise.all([
       supabase
         .from('mensalidades')
-        .select('*, aluno:profiles(nome), filial:filiais(nome)')
-        .in('filial_id', ids)
+        .select('*, aluno:profiles(nome), filial:filiais!inner(nome)')
+        .eq('filial.academia_id', academiaId)
         .order('competencia', { ascending: false })
         .order('vencimento')
         .limit(300),
       supabase.from('planos').select('*').eq('academia_id', academiaId).order('valor'),
       // só o que o aviso de exclusão de plano precisa saber
-      supabase.from('contratos').select('id, plano_id, status').in('filial_id', ids).limit(500),
+      supabase.from('contratos').select('id, plano_id, status, filial:filiais!inner(id)').eq('filial.academia_id', academiaId).limit(500),
       // sem a coluna (schema ainda não rodado) o dia 10 continua valendo
       supabase.from('academias').select('dia_vencimento').eq('id', academiaId).maybeSingle(),
     ])
 
+    if (!vale(m, p, c, a)) return
     if (m.error) toastErro(traduzErro(m.error))
     setMensalidades(m.data ?? [])
     setPlanos(p.data ?? [])
@@ -138,7 +130,7 @@ export default function Financeiro({ tela = 'controle' }) {
     setCarregando(false)
   }, [academiaId, profile?.id, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['mensalidades', 'planos', 'contratos', 'academias', 'filiais'], setCarregando)
 
   async function salvarCorte() {
     const dia = Number(modalCorte.dia)
@@ -293,15 +285,15 @@ export default function Financeiro({ tela = 'controle' }) {
       <>
       {aba === 'controle' && (
         <div className="grid grid-stats">
-          <Stat label="Recebido no mês" value={moeda(resumo.recebido)} icon={TrendingUp} tom="ok" foot={competencia(hojeISO())} />
-          <Stat label="Previsto no mês" value={moeda(resumo.previsto)} icon={BadgeDollarSign} tom="accent" foot="Soma das competências do mês" />
-          <Stat label="Em atraso" value={moeda(resumo.atrasadoValor)} icon={TriangleAlert} tom={resumo.atrasadas ? 'danger' : 'ok'} foot={`${numero(resumo.atrasadas)} cobrança(s)`} />
+          <Stat label="Recebido no mês" value={carregando ? '—' : moeda(resumo.recebido)} icon={TrendingUp} tom="ok" foot={competencia(hojeISO())} />
+          <Stat label="Previsto no mês" value={carregando ? '—' : moeda(resumo.previsto)} icon={BadgeDollarSign} tom="accent" foot="Soma das competências do mês" />
+          <Stat label="Em atraso" value={carregando ? '—' : moeda(resumo.atrasadoValor)} icon={TriangleAlert} tom={resumo.atrasadas ? 'danger' : 'ok'} foot={`${numero(resumo.atrasadas)} cobrança(s)`} />
         </div>
       )}
 
-      {carregando ? (
-        <Loading texto="Carregando financeiro…" />
-      ) : aba === 'controle' && !aluno ? (
+      {/* o Controle e o Caixa carregam sozinhos: esperar por esta tela somaria
+          mais uma ida ao servidor */}
+      {aba === 'controle' && !aluno ? (
         <ControleMensalidades academiaId={academiaId} diaCorte={diaCorte} />
       ) : aba === 'caixa' && !aluno ? (
         <Caixa
@@ -309,6 +301,8 @@ export default function Financeiro({ tela = 'controle' }) {
           podeGerir={pode('gerenciarFinanceiro')}
           secao={SECAO_CAIXA[secao] ?? 'movimento'}
         />
+      ) : carregando ? (
+        <Loading texto="Carregando financeiro…" />
       ) : aba === 'mensalidades' ? (
         <Card>
           {/* só o aluno chega nesta aba, então a mensagem é sempre a dele */}

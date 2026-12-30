@@ -5,6 +5,7 @@ import { Building2, CalendarRange, Check, ChevronLeft, ChevronRight, Megaphone, 
 import { supabase, traduzErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { useToast } from '../lib/toast'
+import { manter, useAoVivo } from '../lib/aoVivo'
 import { data } from '../lib/format'
 import { Button } from './ui'
 
@@ -71,7 +72,7 @@ export default function AvisosPopup() {
       const { data: lista, error } = await supabase.rpc('meus_avisos_pendentes')
       // banco ainda sem a função (schema não rodado): sem pop-up, sem erro na cara
       if (error) return
-      setAvisos(lista ?? [])
+      setAvisos((l) => manter(l, lista ?? []))
     },
     [profile?.id],
   )
@@ -80,6 +81,8 @@ export default function AvisosPopup() {
   // de tempos em tempos e quando a tela de gestão publica um aviso
   useEffect(() => { buscar(true) }, [buscar])
   useEffect(() => { buscar() }, [location.pathname, buscar])
+  // a academia publicou, editou ou tirou do ar: aparece (ou some) na hora
+  useAoVivo(() => buscar(true), ['avisos', 'aviso_leituras', 'academia_membros'])
   useEffect(() => {
     const voltou = () => { if (document.visibilityState === 'visible') buscar() }
     const publicou = () => buscar(true)

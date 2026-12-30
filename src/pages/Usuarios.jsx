@@ -6,7 +6,7 @@ import { useAcademia } from '../lib/academia'
 import { useConfirm } from '../lib/confirm'
 import EscolhaAcademia from '../components/EscolhaAcademia'
 import { useToast } from '../lib/toast'
-import { PAGINA, termoBusca, useDebounce, useListaInfinita } from '../lib/lista'
+import { termoBusca, useDebounce, useListaInfinita } from '../lib/lista'
 import { ROLE_INFO, ROLE_LIST, STATUS_GERAL, rolesGerenciaveis } from '../lib/constants'
 import { data, numero, telefone as fmtTel } from '../lib/format'
 import {
@@ -49,8 +49,8 @@ export default function Usuarios() {
    * perfil: a mesma pessoa pode ser aluna aqui e professora em outra.
    */
   const buscarPagina = useCallback(
-    async (offset) => {
-      if (!academiaId) return []
+    (de, ate) => {
+      if (!academiaId) return { data: [] }
 
       let consulta = supabase.from('vw_membros_academia').select('*').eq('academia_id', academiaId)
       if (filtroRole) consulta = consulta.eq('role', filtroRole)
@@ -58,19 +58,13 @@ export default function Usuarios() {
       const t = termoBusca(termo)
       if (t) consulta = consulta.or(`nome.ilike.%${t}%,email.ilike.%${t}%,telefone.ilike.%${t}%`)
 
-      const { data, error } = await consulta
-        .order('role')
-        .order('nome')
-        .range(offset, offset + PAGINA - 1)
-
-      if (error) toastErro(traduzErro(error))
-      return data ?? []
+      return consulta.order('role').order('nome').range(de, ate)
     },
-    [academiaId, filtroRole, termo, toastErro],
+    [academiaId, filtroRole, termo],
   )
 
   const { itens: pessoas, carregando, carregandoMais, temMais, sentinela, recarregar } =
-    useListaInfinita(buscarPagina, [academiaId, filtroRole, termo])
+    useListaInfinita(buscarPagina, [academiaId, filtroRole, termo], ['academia_membros', 'profiles', 'filiais'])
 
   // as filiais alimentam o formulário de edição; são poucas por academia
   useEffect(() => {

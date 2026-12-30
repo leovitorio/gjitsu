@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Building2, CreditCard, MapPin, Pencil, Plus, QrCode, Trash2, Users } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import { moeda, numero } from '../lib/format'
@@ -85,7 +86,7 @@ export default function Assinaturas() {
   // candidatos a assinante: carregados só ao abrir "Nova assinatura"
   const [usuarios, setUsuarios] = useState([])
 
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     const [p, a, g] = await Promise.all([
       supabase.from('planos_sistema').select('*').order('ordem').order('nome'),
       supabase.from('vw_assinaturas').select('*').order('nome'),
@@ -93,6 +94,7 @@ export default function Assinaturas() {
         .select('id,user_id,created_at,plano_nome,periodo,descricao,pagador_nome,valor,status,forma,mp_id,pago_em,expira_em,valida_ate,pessoa:profiles!assinatura_pagamentos_user_id_fkey(nome,email)')
         .neq('status', 'ERRO').order('created_at', { ascending: false }).limit(1000),
     ])
+    if (!vale(p, a, g)) return
     const erro = p.error || a.error || g.error
     if (erro) toastErro(traduzErro(erro))
     setPlanos(p.data ?? [])
@@ -103,7 +105,7 @@ export default function Assinaturas() {
     setCarregando(false)
   }, [toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['assinaturas', 'assinatura_pagamentos'], setCarregando)
 
   const assinantesPorPlano = useMemo(() => {
     const mapa = new Map()

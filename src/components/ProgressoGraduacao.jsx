@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { FAIXA_MAP } from '../lib/constants'
 import { data as fmtData, numero } from '../lib/format'
 import { Badge, Belt, Loading, Progress } from './ui'
@@ -65,20 +66,13 @@ export function ProgressoGraduacao({ linha }) {
 export function ProgressoDoAluno({ academiaId, alunoId, vazio = null }) {
   const [linha, setLinha] = useState(undefined)
 
-  useEffect(() => {
-    if (!academiaId || !alunoId) {
-      setLinha(null)
-      return undefined
-    }
-    let vivo = true
-    setLinha(undefined)
-    supabase
-      .rpc('progresso_graduacao', { p_academia: academiaId, p_aluno: alunoId })
-      .then(({ data, error }) => {
-        if (vivo) setLinha(error ? null : data?.[0] ?? null)
-      })
-    return () => { vivo = false }
+  const buscar = useCallback(async (vale) => {
+    if (!academiaId || !alunoId) return setLinha(null)
+    const { data, error } = await supabase.rpc('progresso_graduacao', { p_academia: academiaId, p_aluno: alunoId })
+    if (vale({ error })) setLinha(error ? null : data?.[0] ?? null)
   }, [academiaId, alunoId])
+  const mostrar = useCallback(() => setLinha(undefined), [])
+  useCarga(buscar, ['presencas', 'graduacoes', 'graduacao_matriz', 'academia_membros'], mostrar)
 
   if (linha === undefined) return <Loading texto="Calculando o progresso…" altura={70} />
   if (!linha) return vazio

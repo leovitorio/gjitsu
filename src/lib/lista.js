@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { traduzErro } from './supabase'
+import { useToast } from './toast'
+import { useAoVivo } from './aoVivo'
 
 /*
  * Listas grandes: rolagem infinita com busca no servidor.
@@ -22,11 +25,13 @@ export function termoBusca(texto) {
 /**
  * Paginação por rolagem.
  *
- * `buscar(offset)` deve devolver as linhas daquela página. A função é guardada
- * numa ref para o observador não ser recriado a cada render — só as mudanças
- * de `deps` reiniciam a lista.
+ * `buscar(de, ate)` devolve a resposta do Supabase para aquelas linhas. A
+ * função é guardada numa ref para o observador não ser recriado a cada render;
+ * só as mudanças de `deps` reiniciam a lista. Quando mudar uma das `tabelas`
+ * (ou a tela chamar `recarregar`), o que já foi rolado é relido no lugar.
  */
-export function useListaInfinita(buscar, deps) {
+export function useListaInfinita(buscar, deps, tabelas = []) {
+  const { erro: toastErro } = useToast()
   const [itens, setItens] = useState([])
   const [carregando, setCarregando] = useState(true)
   const [carregandoMais, setCarregandoMais] = useState(false)
@@ -40,42 +45,56 @@ export function useListaInfinita(buscar, deps) {
   const geracao = useRef(0)
   const offset = useRef(0)
 
-  const reiniciar = useCallback(async () => {
+  const ler = useCallback(async (silencioso) => {
     const minha = ++geracao.current
-    offset.current = 0
-    setCarregando(true)
+    if (!silencioso) {
+      offset.current = 0
+      setCarregando(true)
+    }
+    setCarregandoMais(false)
 
-    const linhas = await buscarRef.current(0)
+    const quantos = Math.max(1, Math.ceil(offset.current / PAGINA)) * PAGINA
+    const { data, error } = await buscarRef.current(0, quantos - 1)
     if (minha !== geracao.current) return
+    // sem internet por um instante: o que está na tela continua valendo
+    if (error && silencioso && offset.current) return
+    if (error) toastErro(traduzErro(error))
 
+    const linhas = data ?? []
     setItens(linhas)
     offset.current = linhas.length
-    setTemMais(linhas.length >= PAGINA)
+    setTemMais(linhas.length >= quantos)
     setCarregando(false)
-  }, [])
+  }, [toastErro])
+
+  const recarregar = useCallback(() => ler(true), [ler])
 
   const carregarMais = useCallback(async () => {
     if (carregandoMais || carregando || !temMais) return
     const minha = geracao.current
     setCarregandoMais(true)
 
-    const linhas = await buscarRef.current(offset.current)
+    const de = offset.current
+    const { data, error } = await buscarRef.current(de, de + PAGINA - 1)
     if (minha !== geracao.current) return
+    if (error) toastErro(traduzErro(error))
 
+    const linhas = data ?? []
     setItens((atuais) => [...atuais, ...linhas])
     offset.current += linhas.length
     setTemMais(linhas.length >= PAGINA)
     setCarregandoMais(false)
-  }, [carregandoMais, carregando, temMais])
+  }, [carregandoMais, carregando, temMais, toastErro])
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { reiniciar() }, deps)
+  useEffect(() => { ler(false) }, deps)
+  useAoVivo(recarregar, tabelas)
 
   // `itens.length` reobserva a sentinela a cada página: se ela continuar
   // visível (tela alta, poucos itens), a lista segue carregando em vez de travar
   const sentinela = useSentinela(carregarMais, temMais && !carregando, itens.length)
 
-  return { itens, carregando, carregandoMais, temMais, sentinela, recarregar: reiniciar }
+  return { itens, carregando, carregandoMais, temMais, sentinela, recarregar }
 }
 
 /**

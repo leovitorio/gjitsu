@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Check, X } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useToast } from '../lib/toast'
 import { data as fmtData, primeiroNome } from '../lib/format'
 import { Badge, Button, Card, CardHead } from './ui'
@@ -14,11 +15,11 @@ export default function ConviteGraduacao() {
   const [convites, setConvites] = useState([])
   const [salvando, setSalvando] = useState(null)
 
-  const carregar = useCallback(async () => {
-    const { data } = await supabase.rpc('meus_convites_graduacao')
-    setConvites(data ?? [])
+  const buscar = useCallback(async (vale) => {
+    const { data, error } = await supabase.rpc('meus_convites_graduacao')
+    if (vale({ error })) setConvites(data ?? [])
   }, [])
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['graduacao_listas', 'graduacao_presencas', 'academia_membros'])
 
   async function responder(c, vai) {
     setSalvando(`${c.lista_id}${c.user_id}`)

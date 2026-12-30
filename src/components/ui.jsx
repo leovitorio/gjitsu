@@ -279,7 +279,7 @@ export function Avatar({ nome, url, size = 'md', ampliar = true }) {
       {src ? (
         // foto que não abre (link vencido, arquivo apagado, sem permissão)
         // volta a ser as iniciais — nunca o ícone de imagem quebrada
-        <img src={src} alt={nome || ''} onError={() => setSrc(null)} />
+        <img src={src} alt={nome || ''} loading="lazy" decoding="async" onError={() => setSrc(null)} />
       ) : (
         iniciais(nome)
       )}
@@ -414,7 +414,7 @@ export function Empty({ icon: Icon = Inbox, title, children, action }) {
 /* ----------------------------- Carregando ------------------------------ */
 export function Loading({ texto = 'Carregando…', altura = 200 }) {
   return (
-    <div style={{ display: 'grid', placeItems: 'center', gap: 12, minHeight: altura, color: 'var(--text-3)' }}>
+    <div className="carregando" style={{ minHeight: altura }}>
       <span className="spinner" />
       <span className="small">{texto}</span>
     </div>

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { carregar } from '../lib/carregar'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Award, BellRing, CalendarDays, Check, CheckCircle2, ChevronRight, FileDown, MapPin, Pencil, Plus, Search, Trash2, UserPlus, Users } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAcademia } from '../lib/academia'
 import { useAuth } from '../lib/auth'
 import { useToast } from '../lib/toast'
@@ -46,18 +47,15 @@ function Listas({ academiaId }) {
   const [listas, setListas] = useState(null)
   const [nova, setNova] = useState(null)
 
-  useEffect(() => {
-    let vivo = true
-    setListas(null)
-    supabase.from('graduacao_listas').select('id, titulo, data, local, efetivada_em, itens:graduacao_lista_itens(count)')
+  const buscar = useCallback(async (vale) => {
+    const { data, error } = await supabase.from('graduacao_listas')
+      .select('id, titulo, data, local, efetivada_em, itens:graduacao_lista_itens(count)')
       .eq('academia_id', academiaId).order('data', { ascending: false }).limit(100)
-      .then(({ data, error }) => {
-        if (!vivo) return
-        if (error) toastErro(traduzErro(error))
-        setListas(data ?? [])
-      })
-    return () => { vivo = false }
+    if (!vale({ error })) return
+    if (error) toastErro(traduzErro(error))
+    setListas(data ?? [])
   }, [academiaId, toastErro])
+  useCarga(buscar, ['graduacao_listas', 'graduacao_lista_itens'])
 
   if (!listas) return <Loading texto="Carregando as listas…" altura={300} />
   const abrirNova = () => setNova({ titulo: '', data: hojeISO(), local: '' })
@@ -177,7 +175,7 @@ function Lista({ listaId, academiaId }) {
   const [efetivando, setEfetivando] = useState(false)
   const [lembrando, setLembrando] = useState(false)
 
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     const [l, i, p] = await Promise.all([
       supabase.from('graduacao_listas').select('*').eq('id', listaId).eq('academia_id', academiaId).maybeSingle(),
       supabase.from('graduacao_lista_itens')
@@ -185,6 +183,7 @@ function Lista({ listaId, academiaId }) {
         .eq('lista_id', listaId).limit(1000),
       supabase.from('graduacao_presencas').select('user_id, vai').eq('lista_id', listaId).limit(5000),
     ])
+    if (!vale(l, i, p)) return
     const erro = l.error || i.error || p.error
     if (erro) toastErro(traduzErro(erro))
     setLista(l.data ?? null)
@@ -193,19 +192,17 @@ function Lista({ listaId, academiaId }) {
     setCarregando(false)
   }, [listaId, academiaId, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['graduacao_listas', 'graduacao_lista_itens', 'graduacao_presencas', 'graduacoes', 'profiles'], setCarregando)
 
   const aberta = lista && !lista.efetivada_em
-  useEffect(() => {
-    if (!aberta) return undefined
-    let vivo = true
-    supabase.rpc('progresso_graduacao', { p_academia: academiaId }).then(({ data, error }) => {
-      if (!vivo) return
-      if (error) toastErro(traduzErro(error))
-      setMembros(data ?? [])
-    })
-    return () => { vivo = false }
+  const buscarMembros = useCallback(async (vale) => {
+    if (!aberta) return
+    const { data, error } = await supabase.rpc('progresso_graduacao', { p_academia: academiaId })
+    if (!vale({ error })) return
+    if (error) toastErro(traduzErro(error))
+    setMembros(data ?? [])
   }, [aberta, academiaId, toastErro])
+  useCarga(buscarMembros, ['presencas', 'graduacoes', 'graduacao_matriz', 'academia_membros', 'profiles'])
 
   // quantas faixas novas comprar: só quem troca de faixa
   const faixas = useMemo(() => {

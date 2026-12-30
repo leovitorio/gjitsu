@@ -14,6 +14,7 @@ import {
   User,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useToast } from '../lib/toast'
 import {
@@ -69,7 +70,7 @@ export default function CheckIn() {
     return () => { vivo = false }
   }, [profile?.id])
 
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     const alvo = alunoId ?? profile?.id
 
     const [grade, pend] = await Promise.all([
@@ -80,6 +81,7 @@ export default function CheckIn() {
       supabase.rpc('minhas_pendencias'),
     ])
 
+    if (!vale(grade, pend)) return
     if (grade.error) toastErro(traduzErro(grade.error))
     setTreinos(grade.data ?? [])
 
@@ -99,7 +101,7 @@ export default function CheckIn() {
     setCarregando(false)
   }, [alunoId, profile?.id, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['horarios', 'horario_professores', 'presencas', 'planos_treino', 'academia_membros', 'mensalidades'])
 
   // a janela abre e fecha pela hora do treino: com a tela aberta, a lista se
   // atualiza sozinha a cada minuto — o treino aparece quando começa

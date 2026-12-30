@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   CalendarClock,
   Clock,
@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
@@ -216,13 +217,12 @@ export default function Filiais() {
     if (somenteDigitos(mascarado).length === 8) buscarCep(mascarado)
   }
 
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) {
       setLista([]); setResponsaveis([]); setCota(null)
       setCarregando(false)
       return
     }
-    setCarregando(true)
 
     // as unidades e a equipe são da academia selecionada — filtro no servidor
     const [filiais, equipe, c] = await Promise.all([
@@ -235,6 +235,7 @@ export default function Filiais() {
         .order('nome'),
       supabase.rpc('cota_filiais', { p_academia: academiaId }),
     ])
+    if (!vale(filiais, equipe)) return
     // banco sem a função (schema antigo): sem cota, o botão segue a regra de antes
     setCota(c.error ? null : c.data)
 
@@ -244,7 +245,7 @@ export default function Filiais() {
     setCarregando(false)
   }, [academiaId, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['filiais', 'academia_membros', 'membros', 'horarios', 'profiles', 'assinaturas'], setCarregando)
 
   function abrirNova() {
     ultimoCep.current = ''

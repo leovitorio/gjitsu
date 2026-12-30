@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
@@ -103,12 +104,11 @@ export default function Loja() {
   const [form, setForm] = useState(null)
   const [filtroPedidos, setFiltroPedidos] = useState('ABERTOS')
 
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId || !profile?.id) {
       setCarregando(false)
       return
     }
-    setCarregando(true)
 
     const tarefas = [
       supabase
@@ -137,6 +137,7 @@ export default function Loja() {
     }
 
     const [p, m, t] = await Promise.all(tarefas)
+    if (!vale(p, m, t)) return
     if (p.error) toastErro(traduzErro(p.error))
     setProdutos(p.data ?? [])
     setMeus(m.data ?? [])
@@ -144,7 +145,7 @@ export default function Loja() {
     setCarregando(false)
   }, [academiaId, profile?.id, gestor, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['produtos', 'pedidos_loja'], setCarregando)
 
   const aVenda = useMemo(() => produtos.filter((p) => p.ativo), [produtos])
 

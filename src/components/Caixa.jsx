@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -12,6 +12,7 @@ import {
   Wallet,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import {
@@ -138,11 +139,9 @@ export default function Caixa({ academiaId, podeGerir, secao = 'movimento' }) {
 
   const { de, ate } = useMemo(() => periodoDoMes(mes), [mes])
 
-  useEffect(() => {
+  const buscarListas = useCallback(async (vale) => {
     if (!academiaId) return
-    let cancelado = false
-
-    Promise.all([
+    const [f, m, p] = await Promise.all([
       supabase.from('filiais').select('id, nome').eq('academia_id', academiaId).order('nome'),
       // a lista de integrantes da entrada de mensalidade: quem paga é pessoa,
       // não unidade. Vem todo mundo, porque professor também pode ter plano.
@@ -158,19 +157,16 @@ export default function Caixa({ academiaId, podeGerir, secao = 'movimento' }) {
         .eq('academia_id', academiaId)
         .eq('status', 'ATIVO')
         .order('nome'),
-    ]).then(([f, m, p]) => {
-      if (cancelado) return
-      setFiliais(f.data ?? [])
-      setMembros(m.data ?? [])
-      setPlanos(p.data ?? [])
-    })
-
-    return () => { cancelado = true }
+    ])
+    if (!vale(f, m, p)) return
+    setFiliais(f.data ?? [])
+    setMembros(m.data ?? [])
+    setPlanos(p.data ?? [])
   }, [academiaId])
+  useCarga(buscarListas, ['filiais', 'academia_membros', 'profiles', 'planos'])
 
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) return
-    setCarregando(true)
 
     const filtroFilial = filial || null
 
@@ -193,27 +189,24 @@ export default function Caixa({ academiaId, podeGerir, secao = 'movimento' }) {
       supabase.rpc('projecao_financeira', {
         p_academia: academiaId, p_meses: 6, p_filial: filtroFilial,
       }),
-      // filtra pelas unidades da academia: a RLS de mensalidades libera todas
-      // as filiais cujo financeiro a pessoa cuida, e sem este recorte o caixa
-      // de uma academia mostraria a mensalidade de outra. Na primeira volta
-      // `filiais` ainda está vazio e a consulta é pulada — quando ele chega,
-      // o próprio `carregar` roda de novo (está nas dependências).
-      filiais.length
-        ? supabase
-            .from('mensalidades')
-            .select(
-              'id, aluno_id, valor, valor_pago, pago_em, competencia, filial_id, forma_pagamento,' +
-                ' observacao, recebimento_id, plano_id, aluno:profiles(nome), filial:filiais(nome)',
-            )
-            .in('filial_id', filiais.map((f) => f.id))
-            .eq('status', 'PAGA')
-            .gte('pago_em', de)
-            .lte('pago_em', ate)
-            .order('pago_em')
-            .limit(500)
-        : Promise.resolve({ data: [] }),
+      // só as unidades desta academia: a RLS de mensalidades libera todas as
+      // filiais cujo financeiro a pessoa cuida, e sem este recorte o caixa de
+      // uma academia mostraria a mensalidade de outra
+      supabase
+        .from('mensalidades')
+        .select(
+          'id, aluno_id, valor, valor_pago, pago_em, competencia, filial_id, forma_pagamento,' +
+            ' observacao, recebimento_id, plano_id, aluno:profiles(nome), filial:filiais!inner(nome)',
+        )
+        .eq('filial.academia_id', academiaId)
+        .eq('status', 'PAGA')
+        .gte('pago_em', de)
+        .lte('pago_em', ate)
+        .order('pago_em')
+        .limit(500),
     ])
 
+    if (!vale(r, l, f, p, me)) return
     if (r.error) toastErro(traduzErro(r.error))
     setResumo(r.error ? null : r.data)
     setLancamentosMes(l.data ?? [])
@@ -221,9 +214,9 @@ export default function Caixa({ academiaId, podeGerir, secao = 'movimento' }) {
     setProjecao(p.data ?? [])
     setMensMes(me.data ?? [])
     setCarregando(false)
-  }, [academiaId, de, ate, filial, filiais, toastErro])
+  }, [academiaId, de, ate, filial, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['lancamentos', 'lancamentos_recorrentes', 'mensalidades', 'aulas_ministradas', 'contratos', 'planos'], setCarregando)
 
   /* ------------------------------ ações ------------------------------- */
 

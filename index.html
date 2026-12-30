@@ -18,6 +18,11 @@
     <meta name="theme-color" content="#0a0a0b" />
     <meta name="description" content="GJITSU — sistema de gestão para academias e suas filiais." />
     <title>GJITSU · Gestão de Academias</title>
+    <!-- a conexão com o banco começa a abrir junto com a página -->
+    <link rel="preconnect" href="%VITE_SUPABASE_URL%" crossorigin />
+    <!-- a cor do tema desde o primeiro instante: sem isto a tela pisca em branco -->
+    <style>html { background: #0a0a0b } html[data-theme='light'] { background: #f4f4f5 }</style>
+    <script>try { document.documentElement.dataset.theme = localStorage.getItem('gjiu.tema') || 'dark' } catch {}</script>
   </head>
   <body>
     <div id="root"></div>

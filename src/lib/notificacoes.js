@@ -166,8 +166,12 @@ export async function soltarAparelho() {
 
 const assinar = (f) => { ouvintes.add(f); return () => ouvintes.delete(f) }
 
-export function useNotificacoes(userId) {
+/** `depois`: espera em ms, para não disputar a rede com a tela que está abrindo. */
+export function useNotificacoes(userId, depois = 0) {
   const atual = useSyncExternalStore(assinar, () => estado)
-  useEffect(() => { conferir(userId ?? null) }, [userId])
+  useEffect(() => {
+    const t = setTimeout(conferir, depois, userId ?? null)
+    return () => clearTimeout(t)
+  }, [userId, depois])
   return atual
 }

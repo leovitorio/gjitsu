@@ -12,6 +12,7 @@ import {
   User,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAcademia } from '../lib/academia'
 import { useToast } from '../lib/toast'
 import EscolhaAcademia from '../components/EscolhaAcademia'
@@ -88,13 +89,12 @@ export default function Calendario() {
   const estaSemana = inicioDaSemana(hoje)
 
   // tudo da academia selecionada, com o recorte no servidor (como Horários)
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) {
       setFiliais([]); setHorarios([]); setPlanos([]); setOcupacoes([])
       setCarregando(false)
       return
     }
-    setCarregando(true)
 
     const [f, h, p, ph] = await Promise.all([
       supabase.from('filiais').select('id, nome')
@@ -107,6 +107,7 @@ export default function Calendario() {
         .eq('academia_id', academiaId),
     ])
 
+    if (!vale(f, h, p, ph)) return
     const erro = h.error || p.error || ph.error
     if (erro) toastErro(traduzErro(erro))
     setFiliais(f.data ?? [])
@@ -116,7 +117,7 @@ export default function Calendario() {
     setCarregando(false)
   }, [academiaId, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['horarios', 'horario_professores', 'planos_treino', 'plano_horarios', 'plano_itens', 'filiais', 'profiles'], setCarregando)
 
   const planoPorId = useMemo(() => new Map(planos.map((p) => [p.id, p])), [planos])
 

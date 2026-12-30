@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Building2, CreditCard, MapPin, QrCode } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useAoVivo } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import { useToast } from '../lib/toast'
@@ -48,7 +49,11 @@ export default function MinhaAssinatura() {
         .select('id,created_at,plano_nome,periodo,descricao,valor,status,mp_id,pago_em,expira_em,valida_ate')
         .eq('user_id', profile.id).neq('status', 'ERRO').order('created_at', { ascending: false }).limit(24),
     ])
-    if (a.error || p.error) toastErro(traduzErro(a.error || p.error))
+    if (a.error || p.error) {
+      toastErro(traduzErro(a.error || p.error))
+      setDados((d) => d ?? { assinatura: null, plano: null, pagamentos: [] })
+      return []
+    }
     const plano = a.data?.plano_id
       ? (await supabase.from('planos_sistema').select('*').eq('id', a.data.plano_id).maybeSingle()).data
       : null
@@ -69,6 +74,8 @@ export default function MinhaAssinatura() {
     })
     return () => { vivo = false }
   }, [carregar, recarregar])
+
+  useAoVivo(carregar, ['assinaturas', 'assinatura_pagamentos'])
 
   function aoPagar(ate) {
     setValidaAte(ate ?? null)

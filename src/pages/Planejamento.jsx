@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   Check,
   ClipboardList,
@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
@@ -137,13 +138,12 @@ export default function Planejamento() {
 
   // tudo é da academia selecionada — sem esse recorte no servidor, a tela
   // baixaria a grade e o acervo de todas as academias do sistema
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) {
       setFiliais([]); setHorarios([]); setTecnicas([]); setPlanos([]); setOcupacoes([])
       setCarregando(false)
       return
     }
-    setCarregando(true)
 
     const [f, h, t, p, ph] = await Promise.all([
       supabase.from('filiais').select('id, nome, academia_id')
@@ -158,6 +158,7 @@ export default function Planejamento() {
         .eq('academia_id', academiaId),
     ])
 
+    if (!vale(f, h, t, p, ph)) return
     if (p.error) toastErro(traduzErro(p.error))
     setFiliais(f.data ?? [])
     setHorarios(h.data ?? [])
@@ -167,7 +168,7 @@ export default function Planejamento() {
     setCarregando(false)
   }, [academiaId, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['planos_treino', 'plano_itens', 'plano_horarios', 'horarios', 'horario_professores', 'tecnicas', 'filiais', 'profiles'], setCarregando)
 
   const filtrados = useMemo(() => {
     const termo = busca.trim().toLowerCase()

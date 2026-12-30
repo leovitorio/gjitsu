@@ -1,4 +1,5 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient, RealtimeClient } from '@supabase/supabase-js'
+import { fetchComMemoria } from './memoria'
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -16,6 +17,18 @@ export const supabase = createClient(url, anonKey, {
     detectSessionInUrl: true,
     storageKey: 'gjiu.auth',
   },
+  // consultas repetidas e telas já vistas não voltam ao servidor (memoria.js)
+  global: { fetch: fetchComMemoria },
+})
+
+/**
+ * Uma conexão de tempo real nova. Descartável de propósito: a do cliente acima
+ * reaproveita canais que ainda estão fechando, e quem volta para o app logo
+ * depois de sair ficaria preso num deles.
+ */
+export const novaConexao = () => new RealtimeClient(`${url}/realtime/v1`, {
+  params: { apikey: anonKey },
+  accessToken: async () => (await supabase.auth.getSession()).data.session?.access_token ?? null,
 })
 
 /** Traduz os erros mais comuns do Supabase para português. */

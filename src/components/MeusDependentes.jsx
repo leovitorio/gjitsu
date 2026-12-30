@@ -13,6 +13,7 @@ import {
   Maximize2,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useToast } from '../lib/toast'
 import BaixarCertificado from './BaixarCertificado'
@@ -97,7 +98,7 @@ export default function MeusDependentes() {
   // câmera frontal: é foto de rosto
   const escolherFoto = useEscolherFoto({ camera: 'user', onArquivos: ([arquivo]) => setAjustando(arquivo) })
 
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!profile?.id) return
 
     /*
@@ -112,6 +113,7 @@ export default function MeusDependentes() {
      */
     const { data, error } = await supabase.rpc('meus_dependentes_detalhe')
 
+    if (!vale({ error })) return
     if (error) toastErro(traduzErro(error))
 
     /*
@@ -143,7 +145,7 @@ export default function MeusDependentes() {
     setCarregando(false)
   }, [profile?.id, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['profiles', 'academia_membros'], setCarregando)
 
   /** Fecha o formulário e descarta a prévia da foto escolhida. */
   function fecharForm() {

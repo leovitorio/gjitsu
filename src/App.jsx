@@ -1,43 +1,48 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Suspense } from 'react'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './lib/auth'
 import Layout from './components/Layout'
-import Auth from './pages/Auth'
-import Dashboard from './pages/Dashboard'
-import Academias from './pages/Academias'
-import Filiais from './pages/Filiais'
-import Horarios from './pages/Horarios'
-import Calendario from './pages/Calendario'
-import Graduacao from './pages/Graduacao'
-import Tecnicas from './pages/Tecnicas'
-import Catracas from './pages/Catracas'
-import Planejamento from './pages/Planejamento'
-import CheckIn from './pages/CheckIn'
-import CheckinClass from './pages/CheckinClass'
-import Presencas from './pages/Presencas'
-import Experimentais from './pages/Experimentais'
-import Cronometro from './pages/Cronometro'
-import Alunos from './pages/Alunos'
-import Usuarios from './pages/Usuarios'
-import UsuariosSistema from './pages/UsuariosSistema'
-import Assinaturas from './pages/Assinaturas'
-import MinhaAssinatura from './pages/MinhaAssinatura'
-import Convites from './pages/Convites'
-import Avisos from './pages/Avisos'
-import Loja from './pages/Loja'
-import Marketplace from './pages/Marketplace'
-import TreinoLivre from './pages/TreinoLivre'
-import Entrar from './pages/Entrar'
-import Mapa from './pages/Mapa'
-import Vitrine from './pages/Vitrine'
-import Landing from './pages/Landing'
-import Financeiro from './pages/Financeiro'
-import Perfil from './pages/Perfil'
-import Privacidade from './pages/Privacidade'
+import Protetor from './components/Protetor'
 import { Empty, Loading } from './components/ui'
 import { LogoMark } from './components/Logo'
 import { ShieldOff } from 'lucide-react'
 import { useAcademia } from './lib/academia'
 import { EQUIPE, ROLE_INFO, quemPode } from './lib/constants'
+import { tela } from './lib/telas'
+
+// cada tela vem no próprio arquivo, quando é aberta (lib/telas.js)
+const Auth = tela('/login')
+const Dashboard = tela('/')
+const Academias = tela('/academias')
+const Filiais = tela('/filiais')
+const Horarios = tela('/horarios')
+const Calendario = tela('/calendario')
+const Graduacao = tela('/graduacao')
+const Tecnicas = tela('/tecnicas')
+const Catracas = tela('/catracas')
+const Planejamento = tela('/planejamento')
+const CheckIn = tela('/checkin')
+const CheckinClass = tela('/checkin-class')
+const Presencas = tela('/presencas')
+const Experimentais = tela('/experimentais')
+const Cronometro = tela('/cronometro')
+const Alunos = tela('/alunos')
+const Usuarios = tela('/usuarios')
+const UsuariosSistema = tela('/sistema/usuarios')
+const Assinaturas = tela('/sistema/assinaturas')
+const MinhaAssinatura = tela('/assinatura')
+const Convites = tela('/convites')
+const Avisos = tela('/avisos')
+const Loja = tela('/loja')
+const Marketplace = tela('/marketplace')
+const TreinoLivre = tela('/treino-livre')
+const Entrar = tela('/entrar')
+const Mapa = tela('/mapa')
+const Vitrine = tela('/vitrine')
+const Landing = tela('/sobre')
+const Financeiro = tela('/mensalidades')
+const Perfil = tela('/perfil')
+const Privacidade = tela('/privacidade')
 
 function Splash() {
   return (
@@ -84,7 +89,20 @@ function Protegida({ roles, criador = false, children }) {
   return children
 }
 
+// As telas de fora do menu passam por aqui; as de dentro têm a mesma rede no Layout
+// (o menu continua no lugar enquanto a tela chega).
 export default function App() {
+  const { pathname } = useLocation()
+  return (
+    <Protetor chave={pathname}>
+      <Suspense fallback={<Splash />}>
+        <Rotas />
+      </Suspense>
+    </Protetor>
+  )
+}
+
+function Rotas() {
   const { autenticado, carregando } = useAuth()
 
   if (carregando) return <Splash />

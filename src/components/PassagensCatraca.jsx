@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { DoorOpen, Check, X } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useToast } from '../lib/toast'
 import { MODALIDADE_MAP } from '../lib/constants'
 import { dataHora, hora } from '../lib/format'
@@ -32,36 +33,33 @@ export default function PassagensCatraca({ academiaId, aoResolver }) {
   const [escolha, setEscolha] = useState({}) // passagem_id -> horario_id
   const [salvando, setSalvando] = useState(null)
 
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) { setPassagens([]); return }
 
-    const { data: ps, error } = await supabase
-      .from('vw_catraca_passagens')
-      .select('id,aluno_id,aluno_nome,avatar_url,faixa,graus,quando,filial_id,filial_nome,catraca_nome')
-      .eq('academia_id', academiaId)
-      .eq('status', 'PENDENTE')
-      .order('quando', { ascending: false })
-      .limit(200)
-    if (error) { toastErro(traduzErro(error)); return }
-    setPassagens(ps ?? [])
-
-    // grade das filiais da academia, para o professor escolher a aula
-    const { data: fs } = await supabase.from('filiais').select('id').eq('academia_id', academiaId)
-    const ids = (fs ?? []).map((f) => f.id)
-    if (ids.length) {
-      const { data: hs } = await supabase
-        .from('horarios')
+    const [ps, hs] = await Promise.all([
+      supabase
+        .from('vw_catraca_passagens')
+        .select('id,aluno_id,aluno_nome,avatar_url,faixa,graus,quando,filial_id,filial_nome,catraca_nome')
+        .eq('academia_id', academiaId)
+        .eq('status', 'PENDENTE')
+        .order('quando', { ascending: false })
+        .limit(200),
+      // grade das filiais da academia, para o professor escolher a aula
+      supabase
+        .from('vw_horarios')
         .select('id,filial_id,dia_semana,hora_inicio,hora_fim,tipo,modalidade')
-        .in('filial_id', ids)
+        .eq('academia_id', academiaId)
         .eq('status', 'ATIVO')
-        .order('hora_inicio')
-      setHorarios(hs ?? [])
-    } else {
-      setHorarios([])
-    }
+        .order('hora_inicio'),
+    ])
+    if (!vale(ps, hs)) return
+    if (ps.error) toastErro(traduzErro(ps.error))
+    setPassagens(ps.data ?? [])
+    setHorarios(hs.data ?? [])
   }, [academiaId, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  // quem passa na catraca aparece aqui na hora
+  const carregar = useCarga(buscar, ['catraca_passagens', 'horarios'])
 
   // opções de horário por passagem: mesma filial (se houver) e mesmo dia da semana
   const opcoesPara = useMemo(() => {

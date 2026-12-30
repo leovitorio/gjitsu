@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
   Check,
@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
@@ -72,13 +73,12 @@ export default function Convites() {
   const podeGerir = pode('gerarConvite')
 
   // links, solicitações e unidades são todos da academia carregada
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) {
       setLinks([]); setSolicitacoes([]); setFiliais([])
       setCarregando(false)
       return
     }
-    setCarregando(true)
 
     const [l, s, f, v] = await Promise.all([
       supabase.from('convite_links').select('*, filial:filiais(nome)')
@@ -96,15 +96,18 @@ export default function Convites() {
         .eq('user_id', profile?.id).eq('status', 'ATIVO'),
     ])
 
+    if (!vale(l, s, f, v)) return
     if (s.error) toastErro(traduzErro(s.error))
     setLinks(l.data ?? [])
     setSolicitacoes(s.data ?? [])
+    // quem outra pessoa já decidiu sai da seleção
+    setMarcadas((m) => m.filter((id) => s.data?.some((x) => x.id === id && x.status === 'PENDENTE')))
     setFiliais(f.data ?? [])
     setMeusVinculos((v.data ?? []).map((m) => m.filial_id))
     setCarregando(false)
   }, [academiaId, profile?.id, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['convite_links', 'solicitacoes', 'filiais', 'membros', 'academia_membros'], setCarregando)
 
   const pendentes = useMemo(() => solicitacoes.filter((s) => s.status === 'PENDENTE'), [solicitacoes])
   const decididas = useMemo(() => solicitacoes.filter((s) => s.status !== 'PENDENTE'), [solicitacoes])

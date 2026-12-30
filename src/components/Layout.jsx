@@ -1,10 +1,9 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowUpRight,
   Award,
   BadgeDollarSign,
-  Bell,
   BellRing,
   BookOpen,
   Building2,
@@ -42,17 +41,19 @@ import {
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import { EQUIPE, ETAPAS_TREINO, ROLE_INFO, quemPode } from '../lib/constants'
-import { Avatar, Badge, SelectMenu } from './ui'
+import { Avatar, Badge, Loading, SelectMenu } from './ui'
 import AvisoAssinatura from './AvisoAssinatura'
 import Logo from './Logo'
 import AvisosPopup from './AvisosPopup'
 import PendenciasPopup from './PendenciasPopup'
 import TermosPopup from './TermosPopup'
-import AlertasModal from './AlertasModal'
+import Sininho from './Sininho'
+import AoVivo from './AoVivo'
+import Protetor from './Protetor'
 import { useInstalar } from '../lib/instalar'
 import { ativarNotificacoes, useNotificacoes } from '../lib/notificacoes'
 import { useToast } from '../lib/toast'
-import { useAlertasPessoais } from '../lib/alertas'
+import { adiantar, adiantarTodas } from '../lib/telas'
 
 // Seções da barra lateral, na ordem em que aparecem. A primeira não tem
 // rótulo: é o dia a dia de todo mundo. Seção sem item visível para o papel
@@ -283,36 +284,6 @@ function itensVisiveis(role, podeCriarAcademia, assinante) {
   })
 }
 
-/*
- * O texto do selo do perfil, em palavras — um número sozinho não diz do que se
- * trata, e este é o único lugar onde a pendência aparece depois que o pop-up
- * saiu. A mensalidade vem primeiro: é a que barra a presença na aula.
- *
- * `minhas_pendencias` devolve uma linha por pessoa e academia, não por mês —
- * daí "pendências", e não "meses".
- */
-function recadoAlertas({ avisos, pendencias, feedbacks }) {
-  const partes = []
-  if (pendencias.length > 0) {
-    partes.push(
-      pendencias.length === 1
-        ? 'Mensalidade em atraso'
-        : `${pendencias.length} pendências de mensalidade`,
-    )
-  }
-  if (feedbacks.length > 0) {
-    partes.push(
-      feedbacks.length === 1 ? '1 feedback novo' : `${feedbacks.length} feedbacks novos`,
-    )
-  }
-  if (avisos.length > 0) {
-    partes.push(
-      avisos.length === 1 ? '1 aviso não confirmado' : `${avisos.length} avisos não confirmados`,
-    )
-  }
-  return partes.join(' · ')
-}
-
 function useTema() {
   const [tema, setTema] = useState(() => localStorage.getItem('gjiu.tema') || 'dark')
 
@@ -333,11 +304,9 @@ export default function Layout() {
   const [menuUsuario, setMenuUsuario] = useState(false)
   // submenus abertos ou fechados na setinha; sem escolha, só o da tela atual abre
   const [subs, setSubs] = useState({})
-  const [verAlertas, setVerAlertas] = useState(false)
   const [tema, alternarTema] = useTema()
   const { disponivel: podeInstalar, instalar } = useInstalar()
-  const alertas = useAlertasPessoais()
-  const notificacoes = useNotificacoes(profile?.id)
+  const notificacoes = useNotificacoes(profile?.id, 2500)
   const { sucesso, erro: toastErro } = useToast()
   const location = useLocation()
   const navigate = useNavigate()
@@ -378,8 +347,13 @@ export default function Layout() {
   const tituloPagina = subAtual ? `${itemAtual.label} · ${subAtual.label}` : itemAtual?.label
   const infoRole = ROLE_INFO[papelAtual] ?? {}
 
+  // com o app aberto e parado, as telas do menu já vêm vindo
+  const telas = itens.map((i) => i.to).join(' ')
+  useEffect(() => adiantarTodas(telas.split(' ')), [telas])
+
   return (
     <div className="app-shell">
+      <AoVivo />
       {aberto && <div className="scrim" onClick={() => setAberto(false)} />}
 
       <aside className={`sidebar${aberto ? ' open' : ''}`}>
@@ -404,7 +378,7 @@ export default function Layout() {
                 const subAberto = subs[to] ?? itemAtual?.to === to
                 return (
                 <div key={to} className="nav-bloco">
-                  <NavLink to={to} end={fim} className={({ isActive }) => `nav-item${sub ? ' nav-pai' : ''}${isActive ? ' active' : ''}`}>
+                  <NavLink to={to} end={fim} onPointerEnter={() => adiantar(to)} className={({ isActive }) => `nav-item${sub ? ' nav-pai' : ''}${isActive ? ' active' : ''}`}>
                     <Icon size={18} />
                     {label}
                   </NavLink>
@@ -455,37 +429,16 @@ export default function Layout() {
               <BellRing size={18} /> Ativar notificações
             </button>
           )}
-          {/* O sino fica FORA do cartão, sobreposto a ele: ele é clicável (abre
-              o carrossel) e botão dentro de botão é HTML inválido — o clique
-              acabaria abrindo o menu do usuário em vez do modal. */}
-          <div className={`user-chip-area${alertas.total > 0 ? ' com-alerta' : ''}`}>
-            <button className="user-chip" onClick={() => setMenuUsuario((v) => !v)}>
-              <Avatar nome={profile?.nome} url={profile?.avatar_url} size="md" />
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div className="truncate" style={{ fontWeight: 570, fontSize: '0.88rem' }}>
-                  {profile?.nome || 'Usuário'}
-                </div>
-                <div className="truncate dim small">{infoRole.label || role}</div>
+          <button className="user-chip" onClick={() => setMenuUsuario((v) => !v)}>
+            <Avatar nome={profile?.nome} url={profile?.avatar_url} size="md" />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="truncate" style={{ fontWeight: 570, fontSize: '0.88rem' }}>
+                {profile?.nome || 'Usuário'}
               </div>
-              <ChevronDown size={15} style={{ color: 'var(--text-3)', transform: menuUsuario ? 'rotate(180deg)' : 'none', transition: 'transform .18s' }} />
-            </button>
-
-            {/* O que ficou em aberto depois que o pop-up saiu da frente. */}
-            {alertas.total > 0 && (
-              <button
-                type="button"
-                className={`chip-alerta${alertas.pendencias.length > 0 ? ' atrasado' : ''}`}
-                onClick={() => setVerAlertas(true)}
-                title={recadoAlertas(alertas)}
-                aria-label={`Ver pendências: ${recadoAlertas(alertas)}`}
-              >
-                <Bell size={18} />
-                <span className="chip-alerta-num">
-                  <span>{alertas.total > 9 ? '9+' : alertas.total}</span>
-                </span>
-              </button>
-            )}
-          </div>
+              <div className="truncate dim small">{infoRole.label || role}</div>
+            </div>
+            <ChevronDown size={15} style={{ color: 'var(--text-3)', transform: menuUsuario ? 'rotate(180deg)' : 'none', transition: 'transform .18s' }} />
+          </button>
 
           {menuUsuario && (
             <div className="col" style={{ gap: 4, marginTop: 8 }}>
@@ -510,18 +463,24 @@ export default function Layout() {
           <span className="topbar-title">{tituloPagina || 'GJITSU'}</span>
           <div className="topbar-spacer" />
           <SeletorAcademia />
-          <button className="icon-btn" onClick={alternarTema} aria-label="Alternar tema">
+          <button className="icon-btn tema-btn" onClick={alternarTema} aria-label="Alternar tema">
             {tema === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
           </button>
+          <Sininho aoAtivar={notificacoes === 'desligada' ? ligarNotificacoes : undefined} />
         </header>
 
         <AvisoAssinatura />
-        <Outlet />
+        {/* o menu fica no lugar enquanto a tela chega, e mesmo se ela falhar */}
+        <Protetor chave={location.pathname}>
+          <Suspense fallback={<div className="page"><Loading altura={320} /></div>}>
+            <Outlet />
+          </Suspense>
+        </Protetor>
       </div>
 
       <nav className="bottom-nav">
         {mobile.map(({ to, label, icon: Icon, fim }) => (
-          <NavLink key={to} to={to} end={fim} className={({ isActive }) => (isActive ? 'active' : '')}>
+          <NavLink key={to} to={to} end={fim} onPointerDown={() => adiantar(to)} className={({ isActive }) => (isActive ? 'active' : '')}>
             <Icon size={19} />
             {label}
           </NavLink>
@@ -536,18 +495,6 @@ export default function Layout() {
           o último entra por cima. Este fecha num clique; o aviso, que trava a
           tela até a confirmação, fica embaixo esperando a vez. */}
       <PendenciasPopup />
-
-      {/* o carrossel que o sino abre: tudo o que está em aberto, a pedido da
-          pessoa. Fica por último — é o único que ela mesma mandou abrir, e
-          precisa vir por cima dos dois pop-ups automáticos. */}
-      {verAlertas && (
-        <AlertasModal
-          avisos={alertas.avisos}
-          pendencias={alertas.pendencias}
-          feedbacks={alertas.feedbacks}
-          onFechar={() => setVerAlertas(false)}
-        />
-      )}
 
       {/* o aceite da política. É o ÚLTIMO da pilha porque é o que mais trava:
           sem ele, nada do resto deveria estar sendo usado. Só aparece para quem

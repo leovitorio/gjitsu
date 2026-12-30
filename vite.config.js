@@ -6,6 +6,20 @@ export default defineConfig({
   // '/gjitsu/'; com domínio próprio (e em desenvolvimento) é a raiz.
   base: process.env.BASE_PATH || '/',
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        // as bibliotecas ficam em arquivos próprios: publicar uma mudança do app
+        // não faz o celular baixar de novo o que não mudou
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
+          if (/node_modules\/(react|react-dom|scheduler|react-router|react-router-dom|cookie|set-cookie-parser)\//.test(id)) return 'react'
+          if (/node_modules\/(@supabase|iceberg-js|tslib)\//.test(id)) return 'supabase'
+          return undefined
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     open: true,

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Building2, Check, Clock, MapPin, Star } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import { useToast } from '../lib/toast'
@@ -27,7 +28,7 @@ export default function MinhaUnidade() {
 
   // As unidades ofertadas são as da academia carregada: quem treina em mais de
   // uma escolhe a matriz de cada uma, trocando de academia no seletor do topo.
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     const [f, s, v] = await Promise.all([
       academiaId
         ? supabase
@@ -60,13 +61,14 @@ export default function MinhaUnidade() {
             .maybeSingle()
         : Promise.resolve({ data: null }),
     ])
+    if (!vale(f, s, v)) return
     setFiliais(f.data ?? [])
     setSolicitacao(s.data?.[0] ?? null)
     setMinhaFilial(v.data?.filial_id ?? null)
     setCarregando(false)
   }, [academiaId, profile?.id])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['filiais', 'solicitacoes', 'academia_membros'], setCarregando)
 
   if (carregando) return <Card className="card-pad"><Loading altura={120} texto="Carregando unidades…" /></Card>
 

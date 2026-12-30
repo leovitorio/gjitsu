@@ -230,6 +230,13 @@ function MinhaGraduacao({ profile, livre, onMudou }) {
 }
 
 export default function Perfil() {
+  const { profile } = useAuth()
+  // na abertura, só o resumo está à mão; o formulário espera o cadastro inteiro
+  if (!profile || profile.parcial) return <div className="page"><Loading altura={320} /></div>
+  return <MeuPerfil />
+}
+
+function MeuPerfil() {
   const { profile, role, pode, atualizarPerfil, recarregarPerfil, sair } = useAuth()
   // sem nenhuma academia, a própria pessoa informa a faixa
   const { nenhuma } = useAcademia()

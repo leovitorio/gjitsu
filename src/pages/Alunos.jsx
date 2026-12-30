@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
@@ -26,7 +27,7 @@ import { ProgressoDoAluno } from '../components/ProgressoGraduacao'
 import { useToast } from '../lib/toast'
 import BaixarCertificado from '../components/BaixarCertificado'
 import { useConfirm } from '../lib/confirm'
-import { PAGINA, termoBusca, useDebounce, useListaInfinita } from '../lib/lista'
+import { termoBusca, useDebounce, useListaInfinita } from '../lib/lista'
 import { FAIXAS, FAIXA_MAP, maxGraus, ROLE_INFO, STATUS_GERAL } from '../lib/constants'
 import { competencia, competenciaAtual, data, dataHora, duracao, numero, primeiroNome, telefone as fmtTel } from '../lib/format'
 import {
@@ -98,6 +99,9 @@ function SituacaoMensalidade({ a }) {
   return <span className="dim">{a.role === 'ALUNO' ? 'Sem mensalidade' : '—'}</span>
 }
 
+// o que a vw_alunos mostra: mudou uma destas, a lista se atualiza sozinha
+const TABELAS = ['academia_membros', 'profiles', 'presencas', 'mensalidades', 'contratos', 'filiais']
+
 export default function Alunos() {
   const { profile } = useAuth()
   const { sucesso, erro: toastErro } = useToast()
@@ -119,8 +123,8 @@ export default function Alunos() {
    * LINHA, então o que limita o custo é o recorte: academia + filtros + `range`.
    */
   const buscarPagina = useCallback(
-    async (offset) => {
-      if (!academiaId) return []
+    (de, ate) => {
+      if (!academiaId) return { data: [] }
 
       let consulta = supabase.from('vw_alunos').select('*').eq('academia_id', academiaId)
       if (filtroFaixa) consulta = consulta.eq('faixa', filtroFaixa)
@@ -130,37 +134,21 @@ export default function Alunos() {
       const t = termoBusca(termo)
       if (t) consulta = consulta.or(`nome.ilike.%${t}%,email.ilike.%${t}%,telefone.ilike.%${t}%`)
 
-      const { data, error } = await consulta.order('nome').range(offset, offset + PAGINA - 1)
-      if (error) toastErro(traduzErro(error))
-      return data ?? []
+      return consulta.order('nome').range(de, ate)
     },
-    [academiaId, filtroFaixa, filtroPapel, termo, toastErro],
+    [academiaId, filtroFaixa, filtroPapel, termo],
   )
 
   const { itens: filtrados, carregando, carregandoMais, temMais, sentinela, recarregar } =
-    useListaInfinita(buscarPagina, [academiaId, filtroFaixa, filtroPapel, termo])
+    useListaInfinita(buscarPagina, [academiaId, filtroFaixa, filtroPapel, termo], TABELAS)
 
   // os totais dos cartões são do conjunto INTEIRO, não da página carregada
-  useEffect(() => {
+  const buscarTotais = useCallback(async (vale) => {
     if (!academiaId) return setTotal(null)
-    let vivo = true
-
-    const contar = (filtro) => {
-      let q = supabase.from('vw_alunos').select('id', { count: 'exact', head: true }).eq('academia_id', academiaId)
-      return filtro(q)
-    }
-
-    Promise.all([
-      contar((q) => q),
-      contar((q) => q.eq('role', 'ALUNO')),
-      contar((q) => q.eq('faixa', 'PRETA')),
-      contar((q) => q.gt('mensalidades_vencidas', 0)),
-    ]).then(([t, a, p, i]) => {
-      if (vivo) setTotal({ todos: t.count ?? 0, alunos: a.count ?? 0, pretas: p.count ?? 0, pendentes: i.count ?? 0 })
-    })
-
-    return () => { vivo = false }
+    const { data, error } = await supabase.rpc('resumo_alunos', { p_academia: academiaId })
+    if (vale({ error })) setTotal(data)
   }, [academiaId])
+  useCarga(buscarTotais, TABELAS)
 
   return (
     <div className="page">

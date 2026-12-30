@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Lock, Minus, Search, Wallet } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useToast } from '../lib/toast'
 import { FORMA_PAGAMENTO_LABEL } from '../lib/constants'
 import { data, hojeISO, moeda, numero } from '../lib/format'
@@ -100,7 +101,7 @@ export default function ControleMensalidades({ academiaId, diaCorte = 10 }) {
 
   const [ano, setAno] = useState(() => Number(hoje.slice(0, 4)))
   const [alunos, setAlunos] = useState([])
-  const [filiais, setFiliais] = useState(null)
+  const [filiais, setFiliais] = useState([])
   const [mens, setMens] = useState([])
   // períodos trancados e contratos: é o que separa "em atraso" de "parado"
   const [trancas, setTrancas] = useState([])
@@ -110,13 +111,9 @@ export default function ControleMensalidades({ academiaId, diaCorte = 10 }) {
   const [filial, setFilial] = useState('')
   const [soAtivos, setSoAtivos] = useState('ATIVO')
 
-  // alunos e unidades: mudam pouco, carregam uma vez por academia
-  useEffect(() => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) return
-    let vivo = true
-    setFiliais(null)
-
-    Promise.all([
+    const [a, f, ms, tr, ct] = await Promise.all([
       todasAsLinhas(() =>
         supabase
           .from('vw_alunos')
@@ -127,30 +124,12 @@ export default function ControleMensalidades({ academiaId, diaCorte = 10 }) {
           .order('id'),
       ),
       supabase.from('filiais').select('id, nome').eq('academia_id', academiaId).order('nome'),
-    ]).then(([a, f]) => {
-      if (!vivo) return
-      if (a.error) toastErro(traduzErro(a.error))
-      setAlunos(a.data ?? [])
-      setFiliais(f.data ?? [])
-    })
-
-    return () => { vivo = false }
-  }, [academiaId, toastErro])
-
-  const carregarMeses = useCallback(async () => {
-    if (!filiais) return
-    if (!filiais.length) {
-      setMens([])
-      setCarregando(false)
-      return
-    }
-    const ids = filiais.map((f) => f.id)
-    const [ms, tr, ct] = await Promise.all([
+      // a mensalidade é da unidade: o recorte é pela academia dela
       todasAsLinhas(() =>
         supabase
           .from('mensalidades')
-          .select('id, aluno_id, competencia, vencimento, status, valor, valor_pago, pago_em, forma_pagamento, contrato_id')
-          .in('filial_id', ids)
+          .select('id, aluno_id, competencia, vencimento, status, valor, valor_pago, pago_em, forma_pagamento, contrato_id, filial:filiais!inner(id)')
+          .eq('filial.academia_id', academiaId)
           .gte('competencia', `${ano}-01-01`)
           .lte('competencia', `${ano}-12-01`)
           .neq('status', 'CANCELADA')
@@ -164,15 +143,24 @@ export default function ControleMensalidades({ academiaId, diaCorte = 10 }) {
         .lte('inicio', `${ano}-12-31`)
         .or(`fim.is.null,fim.gte.${ano}-01-01`),
       todasAsLinhas(() =>
-        supabase.from('contratos').select('aluno_id, status, data_fim').in('filial_id', ids).order('id'),
+        supabase
+          .from('contratos')
+          .select('aluno_id, status, data_fim, filial:filiais!inner(id)')
+          .eq('filial.academia_id', academiaId)
+          .order('id'),
       ),
     ])
-    if (ms.error) toastErro(traduzErro(ms.error))
+    if (!vale(a, f, ms, tr, ct)) return
+    const erro = a.error || ms.error
+    if (erro) toastErro(traduzErro(erro))
+    setAlunos(a.data ?? [])
+    setFiliais(f.data ?? [])
     setMens(ms.data)
     setTrancas(tr.data ?? [])
     setContratos(ct.data ?? [])
     setCarregando(false)
-  }, [filiais, ano, academiaId, toastErro])
+  }, [academiaId, ano, toastErro])
+  useCarga(buscar, ['academia_membros', 'profiles', 'filiais', 'mensalidades', 'trancamentos', 'contratos'], setCarregando)
 
   // por aluno: os meses trancados (do mês de início, inclusive, até o mês da
   // volta, exclusive — no mês da volta ele já treina)
@@ -197,11 +185,6 @@ export default function ControleMensalidades({ academiaId, diaCorte = 10 }) {
     }
     return m
   }, [contratos])
-
-  useEffect(() => {
-    setCarregando(true)
-    carregarMeses()
-  }, [carregarMeses])
 
   // um registro por aluno e mês; havendo dois, vale o pago
   const mapa = useMemo(() => {
@@ -279,7 +262,7 @@ export default function ControleMensalidades({ academiaId, diaCorte = 10 }) {
           <input className="input" placeholder="Buscar aluno…" value={busca} onChange={(e) => setBusca(e.target.value)} />
         </div>
 
-        {filiais?.length > 1 && (
+        {filiais.length > 1 && (
           <div className="ctl-filtro">
             <Select
               value={filial}

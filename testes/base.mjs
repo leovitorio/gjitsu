@@ -25,6 +25,11 @@ export async function banco(schema) {
   alter table storage.objects enable row level security;
   create function storage.foldername(n text) returns text[] language sql immutable as $$ select string_to_array(n,'/') $$;
   create function storage.filename(n text) returns text language sql immutable as $$ select n $$;
+  create schema realtime; grant usage on schema realtime to anon, authenticated, service_role;
+  create table realtime.messages(id uuid default gen_random_uuid(), topic text, extension text, payload jsonb, event text, private boolean default false, inserted_at timestamptz default now());
+  alter table realtime.messages enable row level security; grant select on realtime.messages to authenticated;
+  create function realtime.topic() returns text language sql stable as $$ select nullif(current_setting('realtime.topic', true), '')::text $$;
+  create function realtime.send(payload jsonb, event text, topic text, private boolean default true) returns void language sql as $$ insert into realtime.messages(payload, event, topic, private, extension) values ($1, $2, $3, $4, 'broadcast') $$;
   create table net.pedidos(id bigserial, url text, headers jsonb, body jsonb);
   create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000) returns bigint language sql as $$ insert into net.pedidos(url,headers,body) values ($1,$4,$2) returning id $$;
   `)

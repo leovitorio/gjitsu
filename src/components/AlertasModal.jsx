@@ -18,12 +18,12 @@ import { Alert, Badge, Button } from './ui'
 import { CartaoAviso } from './AvisosPopup'
 
 /*
- * O modal que o sino abre: um carrossel com TUDO que está em aberto.
+ * O modal que um item "em aberto" do sininho abre: um carrossel com TUDO que
+ * está em aberto.
  *
  * A ordem é pendência de mensalidade, feedback e aviso — a mensalidade é a que
- * barra a presença no tatame, e o feedback é pessoal. E a contagem de slides é
- * exatamente o número do selo: se o selo diz 3, há 3 slides. Um selo que
- * abrisse uma tela com outra quantidade seria pior do que não existir.
+ * barra a presença no tatame, e o feedback é pessoal. É a mesma ordem da lista
+ * do sininho (components/Sininho.jsx).
  *
  * Ao contrário do AvisosPopup, este FECHA a qualquer momento: aqui a pessoa
  * entrou por vontade própria, clicando. O pop-up automático é que exige a
@@ -49,11 +49,12 @@ const ROTULO_FB = {
   DESEMPENHO: 'Desempenho',
 }
 
-export default function AlertasModal({ avisos, pendencias, feedbacks = [], onFechar }) {
+/** `inicio`: a chave do slide que abre primeiro (o item tocado no sininho). */
+export default function AlertasModal({ avisos, pendencias, feedbacks = [], inicio, onFechar }) {
   const { erro: toastErro } = useToast()
   const navegar = useNavigate()
 
-  const [atual, setAtual] = useState(0)
+  const [atual, setAtual] = useState(null)
   const [confirmando, setConfirmando] = useState(false)
   // some do carrossel na hora, sem esperar a releitura do banco
   const [confirmados, setConfirmados] = useState(() => new Set())
@@ -72,14 +73,13 @@ export default function AlertasModal({ avisos, pendencias, feedbacks = [], onFec
   ]
 
   const total = slides.length
-  const indice = Math.min(atual, Math.max(0, total - 1))
+  // enquanto ninguém passou de slide, vale o que foi tocado
+  const primeiro = Math.max(0, slides.findIndex((s) => s.chave === inicio))
+  const indice = Math.min(atual ?? primeiro, Math.max(0, total - 1))
   const slide = slides[indice]
 
-  const proximo = useCallback(() => setAtual((i) => (i + 1) % Math.max(1, total)), [total])
-  const anterior = useCallback(
-    () => setAtual((i) => (i - 1 + Math.max(1, total)) % Math.max(1, total)),
-    [total],
-  )
+  const proximo = useCallback(() => setAtual((indice + 1) % Math.max(1, total)), [indice, total])
+  const anterior = useCallback(() => setAtual((indice - 1 + Math.max(1, total)) % Math.max(1, total)), [indice, total])
 
   // confirmou o último aviso e não sobrou nada: fecha sozinho, em vez de
   // deixar um modal vazio na tela

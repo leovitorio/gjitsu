@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
   CalendarCheck,
@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
 import { useToast } from '../lib/toast'
@@ -80,61 +81,49 @@ export default function Experimentais() {
   const [carregando, setCarregando] = useState(true)
   const [salvando, setSalvando] = useState(null)
   const [totais, setTotais] = useState(null)
-  const [versao, setVersao] = useState(0)
 
   const podeExcluir = pode('excluirExperimental')
 
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) {
       setLista([])
       setCarregando(false)
       return
     }
-    setCarregando(true)
 
     let q = supabase
       .from('aulas_experimentais')
       .select('*, filial:filiais(nome)')
       .eq('academia_id', academiaId)
 
-    if (aba === 'PROXIMAS') q = q.gte('data', hojeISO()).in('status', ['PENDENTE', 'CONFIRMADA'])
+    const hoje = hojeISO()
+    if (aba === 'PROXIMAS') q = q.gte('data', hoje).in('status', ['PENDENTE', 'CONFIRMADA'])
     if (aba === 'PENDENTES') q = q.eq('status', 'PENDENTE')
 
     // próximas: do mais perto para o mais longe; histórico: o mais recente primeiro
     const asc = aba !== 'HISTORICO'
-    const { data, error } = await q
-      .order('data', { ascending: asc })
-      .order('hora_inicio', { ascending: asc })
-      .limit(300)
-
-    if (error) toastErro(traduzErro(error))
-    setLista(data ?? [])
-    setCarregando(false)
-  }, [academiaId, aba, toastErro])
-
-  useEffect(() => { carregar() }, [carregar, versao])
-
-  // os cartões contam o conjunto inteiro, não a aba aberta: consultas `head`
-  useEffect(() => {
-    if (!academiaId) return setTotais(null)
-    let vivo = true
-    const hoje = hojeISO()
+    // os cartões contam o conjunto inteiro, não a aba aberta: consultas `head`
     const conta = () =>
       supabase
         .from('aulas_experimentais')
         .select('id', { count: 'exact', head: true })
         .eq('academia_id', academiaId)
 
-    Promise.all([
+    const [{ data, error }, p, c, v] = await Promise.all([
+      q.order('data', { ascending: asc }).order('hora_inicio', { ascending: asc }).limit(300),
       conta().eq('status', 'PENDENTE'),
       conta().eq('status', 'CONFIRMADA').gte('data', hoje),
       conta().eq('status', 'COMPARECEU').gte('data', `${hoje.slice(0, 7)}-01`),
-    ]).then(([p, c, v]) => {
-      if (vivo) setTotais({ pendentes: p.count ?? 0, confirmadas: c.count ?? 0, vieram: v.count ?? 0 })
-    })
+    ])
 
-    return () => { vivo = false }
-  }, [academiaId, versao])
+    if (!vale({ error })) return
+    if (error) toastErro(traduzErro(error))
+    setLista(data ?? [])
+    setTotais({ pendentes: p.count ?? 0, confirmadas: c.count ?? 0, vieram: v.count ?? 0 })
+    setCarregando(false)
+  }, [academiaId, aba, toastErro])
+
+  const carregar = useCarga(buscar, ['aulas_experimentais'], setCarregando)
 
   const dias = useMemo(() => {
     const termo = busca.trim().toLowerCase()
@@ -167,7 +156,7 @@ export default function Experimentais() {
     if (!data?.length) return toastErro('O banco recusou a alteração: quem trata as aulas experimentais é a equipe da unidade.')
 
     sucesso(aviso ?? `Marcada como "${STATUS_EXPERIMENTAL[status].label}".`)
-    setVersao((v) => v + 1)
+    carregar()
   }
 
   async function cancelar(x) {
@@ -197,7 +186,7 @@ export default function Experimentais() {
     if (error) return toastErro(traduzErro(error))
     if (!data?.length) return toastErro('O banco recusou a exclusão: apagar os dados é da direção da academia.')
     sucesso('Dados do pedido excluídos.')
-    setVersao((v) => v + 1)
+    carregar()
   }
 
   return (

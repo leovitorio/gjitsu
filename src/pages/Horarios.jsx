@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   CalendarClock,
   CalendarPlus,
@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
@@ -123,13 +124,12 @@ export default function Horarios() {
 
   // a grade é sempre a da academia selecionada: filtramos no servidor para a
   // consulta não crescer com o número de academias do sistema
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) {
       setFiliais([]); setProfessores([]); setHorarios([])
       setCarregando(false)
       return
     }
-    setCarregando(true)
 
     const [f, p, h] = await Promise.all([
       supabase.from('filiais').select('id, nome, academia_id')
@@ -142,6 +142,7 @@ export default function Horarios() {
         .eq('academia_id', academiaId).order('dia_semana').order('hora_inicio'),
     ])
 
+    if (!vale(f, p, h)) return
     if (h.error) toastErro(traduzErro(h.error))
     setFiliais(f.data ?? [])
     setProfessores(p.data ?? [])
@@ -149,7 +150,7 @@ export default function Horarios() {
     setCarregando(false)
   }, [academiaId, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['horarios', 'horario_professores', 'filiais', 'profiles'], setCarregando)
 
   function abrirCriacao() {
     setForm({ ...FORM_VAZIO, modalidade: modalidadesDaAcademia[0]?.valor ?? 'JIU_JITSU' })

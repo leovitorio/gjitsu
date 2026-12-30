@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -13,6 +13,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
@@ -88,25 +89,25 @@ export default function Tecnicas() {
 
   // o acervo é da academia selecionada; o filtro vai no servidor para a
   // consulta não crescer com o tamanho da base
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) {
       setLista([])
       setCarregando(false)
       return
     }
-    setCarregando(true)
     const { data, error } = await supabase
       .from('vw_tecnicas')
       .select('*')
       .eq('academia_id', academiaId)
       .order('nome')
 
+    if (!vale({ error })) return
     if (error) toastErro(traduzErro(error))
     setLista(data ?? [])
     setCarregando(false)
   }, [academiaId, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['tecnicas', 'planos_treino', 'plano_itens'], setCarregando)
 
   const contagem = useMemo(() => {
     const base = Object.fromEntries(ETAPAS_TREINO.map((e) => [e.valor, 0]))

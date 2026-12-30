@@ -5,7 +5,7 @@ import { supabase, traduzErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
-import { PAGINA, termoBusca, useDebounce, useListaInfinita } from '../lib/lista'
+import { termoBusca, useDebounce, useListaInfinita } from '../lib/lista'
 import { ROLE_INFO, STATUS_GERAL } from '../lib/constants'
 import { data, dataHora, numero, telefone as fmtTel } from '../lib/format'
 import {
@@ -66,7 +66,7 @@ export default function UsuariosSistema() {
   const termo = useDebounce(busca)
 
   const buscarPagina = useCallback(
-    async (offset) => {
+    (de, ate) => {
       let consulta = supabase.from('vw_usuarios_sistema').select('*')
 
       if (filtro === 'ADM' || filtro === 'MESTRE_ADM') consulta = consulta.eq('role_sistema', filtro)
@@ -75,14 +75,9 @@ export default function UsuariosSistema() {
       const t = termoBusca(termo)
       if (t) consulta = consulta.or(`nome.ilike.%${t}%,email.ilike.%${t}%,telefone.ilike.%${t}%`)
 
-      const { data: linhas, error } = await consulta
-        .order('created_at', { ascending: false })
-        .range(offset, offset + PAGINA - 1)
-
-      if (error) toastErro(traduzErro(error))
-      return linhas ?? []
+      return consulta.order('created_at', { ascending: false }).range(de, ate)
     },
-    [filtro, termo, toastErro],
+    [filtro, termo],
   )
 
   const { itens: usuarios, carregando, carregandoMais, temMais, sentinela, recarregar } =

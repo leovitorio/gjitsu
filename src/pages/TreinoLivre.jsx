@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import { useToast } from '../lib/toast'
@@ -208,8 +209,7 @@ export default function TreinoLivre() {
   const [detalhe, setDetalhe] = useState(null)
   const [form, setForm] = useState(null)
 
-  const carregar = useCallback(async () => {
-    setCarregando(true)
+  const buscar = useCallback(async (vale) => {
     const ids = chavePublicaveis ? chavePublicaveis.split(',') : []
     const [pub, mine] = await Promise.all([
       supabase.rpc('treinos_livres_publicos'),
@@ -222,6 +222,7 @@ export default function TreinoLivre() {
             .limit(300)
         : Promise.resolve({ data: [] }),
     ])
+    if (!vale(pub, mine)) return
     setErro(pub.error ? traduzErro(pub.error) : null)
     if (mine.error) toastErro(traduzErro(mine.error))
     setItens(pub.data ?? [])
@@ -229,7 +230,7 @@ export default function TreinoLivre() {
     setCarregando(false)
   }, [chavePublicaveis, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['treinos_livres'], setCarregando)
 
   // saiu da conta ou perdeu a permissão: a aba da academia some
   useEffect(() => {

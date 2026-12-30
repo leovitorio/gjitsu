@@ -1,7 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabase'
 import { useAuth } from './auth'
 import { pode as podeAcao } from './constants'
+import { manter, useAoVivo } from './aoVivo'
+import { gravarCartao, lerCartao } from './cartao'
 
 /*
  * A academia é o topo da cadeia — e o papel é POR ACADEMIA.
@@ -19,30 +21,43 @@ const AcademiaContext = createContext(null)
 const CHAVE = 'gjiu.academia'
 
 export function AcademiaProvider({ children }) {
-  const { autenticado, profile } = useAuth()
-  const [academias, setAcademias] = useState([])
+  const { user, profile, carregando: entrando } = useAuth()
+  const userId = user?.id ?? null
+  const quem = useRef(userId)
+  quem.current = userId
+  const [cartao] = useState(lerCartao)
+  const [academias, setAcademias] = useState(cartao?.academias ?? [])
   const [academiaId, setAcademiaId] = useState(() => localStorage.getItem(CHAVE) || '')
-  const [carregando, setCarregando] = useState(true)
+  // para quem a lista abaixo foi carregada: enquanto não for a pessoa da vez,
+  // ninguém sabe ainda se ela tem academia
+  const [de, setDe] = useState(cartao?.id ?? null)
   // a assinatura do GJITSU: quantas academias o plano libera e se dá para
   // criar mais uma (public.cota_academias)
-  const [cota, setCota] = useState(null)
+  const [cota, setCota] = useState(cartao?.cota ?? null)
 
   const carregar = useCallback(async () => {
-    if (!autenticado) {
+    if (!userId) {
       setAcademias([])
       setCota(null)
-      setCarregando(false)
+      setDe(null)
       return
     }
 
     // a função devolve as academias em que o usuário participa, já com o papel
     // dele em cada uma (ADM do sistema enxerga todas)
-    const [{ data }, c] = await Promise.all([
+    const [{ data, error }, c] = await Promise.all([
       supabase.rpc('minhas_academias_detalhe'),
       supabase.rpc('cota_academias'),
     ])
+    // saiu ou trocou de conta enquanto a resposta vinha
+    if (quem.current !== userId) return
+    // sem internet por um instante: fica a lista que já estava, e a academia
+    // escolhida não se perde
+    if (error) return setDe(userId)
+
     // banco sem a função (schema antigo): cota nula, vale a regra anterior
-    setCota(c.error ? null : c.data)
+    const cotaNova = c.error ? null : c.data
+    setCota((atual) => manter(atual, cotaNova))
 
     const lista = (data ?? []).map((a) => ({
       id: a.academia_id,
@@ -56,7 +71,8 @@ export function AcademiaProvider({ children }) {
       // e cada tela cai no padrão.
       modalidades: a.modalidades ?? null,
     }))
-    setAcademias(lista)
+    setAcademias((atual) => manter(atual, lista))
+    gravarCartao(userId, { academias: lista, cota: cotaNova })
 
     setAcademiaId((atual) => {
       if (atual && lista.some((a) => a.id === atual)) return atual
@@ -66,10 +82,14 @@ export function AcademiaProvider({ children }) {
       return ''
     })
 
-    setCarregando(false)
-  }, [autenticado, profile?.id])
+    setDe(userId)
+  }, [userId])
 
+  // sai junto do perfil, na mesma ida ao servidor (rpc/abrir_app)
   useEffect(() => { carregar() }, [carregar])
+  useAoVivo(carregar, ['academias', 'academia_membros', 'filiais', 'assinaturas'])
+
+  const carregando = entrando || (Boolean(userId) && de !== userId)
 
   useEffect(() => {
     if (academiaId) localStorage.setItem(CHAVE, academiaId)

@@ -37,7 +37,7 @@ await m('aluno','ALUNO',f1); await m('aluno2','ALUNO',f2); await m('filho','ALUN
 const k1 = 'B'.padEnd(87, 'a'), k2 = 'c'.repeat(22)
 const insc = async (n, ep = `https://fcm.googleapis.com/fcm/send/${n}`) => { await como(P[n]); await q(`select salvar_inscricao_push($1,$2,$3,'Android')`, [ep, k1, k2]); await como() }
 for (const n of Object.keys(P)) if (n !== 'semapp') await insc(n)
-const novos = async () => { const r = await q(`select user_id, titulo, corpo, url from notificacoes_fila order by created_at`); await q('delete from notificacoes_fila'); return r }
+const novos = async () => { const r = await q(`select user_id, titulo, corpo, url from notificacoes_fila where enviada_em is null order by created_at`); await q('delete from notificacoes_fila'); return r }
 const quem = (r) => r.map(x => nome(x.user_id)).sort()
 const pings = async () => { const n = (await q('select count(*)::int c from net.pedidos'))[0].c; await q('delete from net.pedidos'); return n }
 await novos(); await pings()
@@ -54,7 +54,7 @@ const prog = (await aviso({ publicado_em: new Date(Date.now() + 864e5).toISOStri
 conf('programado espera', await novos(), [])
 await q(`update avisos set publicado_em=now()-interval '1 hour' where id<>$1`, [prog]); await q(`delete from avisos where id<>$1`, [prog]); await novos()
 await db.exec('alter table avisos disable trigger trg_notificar'); await q(`update avisos set publicado_em=now()-interval '2 hours' where id=$1`, [prog]); await db.exec('alter table avisos enable trigger trg_notificar')
-await pings(); await q('select rotina_notificacoes()'); conf('programado: um ping', await pings(), 1); conf('programado saiu', (await q('select count(*)::int c from notificacoes_fila'))[0].c, 7)
+await pings(); await q('select rotina_notificacoes()'); conf('programado: um ping', await pings(), 1); conf('programado saiu', (await q('select count(*)::int c from notificacoes_fila where enviada_em is null'))[0].c, 7); conf('quem não ativou recebe só no sininho', (await q('select user_id from notificacoes_fila where enviada_em is not null')).map(x => nome(x.user_id)), ['semapp'])
 await q('select rotina_notificacoes()'); conf('não repete', (await novos()).length, 7)
 await pings(); await q('select rotina_notificacoes()'); await novos(); await pings()
 await q('delete from avisos')
@@ -221,6 +221,58 @@ await falha('senha da catraca', 'select senha from catracas'); await db.exec('re
   await como(P.aluno); conf('não vê as dos outros', (await q('select 1 from assinatura_pagamentos')).length, 0); await como(P.dono)
   for (const s of [`select cobranca_confirmar('${c.id}','1',999,now())`, `select cobranca_abrir('${P.dono}','MENSAL')`, `select cobranca_encerrar('${c.id}','ERRO')`, `select cobranca_gravar('${c.id}','1','','',now())`, `update assinatura_pagamentos set status='PAGO'`, 'delete from assinatura_pagamentos', `insert into assinatura_pagamentos(plano_nome,periodo,valor) values('x','MENSAL',1)`]) await falha('dono não pode: ' + s.slice(0, 45), s)
   await como(); await db.exec('reset role'); await novos(); await pings()
+}
+
+// ---- abertura, sininho e tempo real
+{
+  const tela = async (n) => { await db.exec('reset role'); await como(P[n]); await db.exec('set role authenticated') }, dono = async () => { await db.exec('reset role'); await como() }
+  const sino = () => q('select * from minhas_notificacoes()'), canais = async () => { await dono(); const r = await q('select topic, payload, private from realtime.messages order by topic'); await q('delete from realtime.messages'); return r }
+  const so = (r) => r.map((x) => x.topic + ' ' + x.payload.t).sort(), n1 = (x) => 'pessoa:' + P[x]
+  await dono(); await q('delete from notificacoes_fila'); await pings(); await canais()
+
+  // o sininho é de todos; o celular, só de quem ativou
+  await q(`select notificar(array[$1,$2]::uuid[],'Oi','Corpo','/perfil','prova:1')`, [P.semapp, P.aluno]); conf('uma chamada de envio', await pings(), 1); conf('chegada avisa o aparelho', so(await canais()), [n1('aluno') + ' notificacoes_fila', n1('semapp') + ' notificacoes_fila'].sort())
+  await q(`select notificar(array[$1]::uuid[],'Oi','Corpo','/','prova:2')`, [P.semapp]); conf('sem aparelho ativado não chama o envio', await pings(), 0)
+  await tela('semapp'); conf('sininho sem ativar', (await sino()).map((x) => [x.tipo, x.titulo, x.lida]), [['prova', 'Oi', false], ['prova', 'Oi', false]])
+  await tela('aluno'); conf('cada um vê o seu', (await sino()).length, 1); await q('select testar_notificacao()'); conf('o teste não entra no sininho', (await sino()).length, 1)
+  await q('select marcar_notificacoes_lidas()'); conf('marca como lida', (await sino())[0].lida, true); await tela('semapp'); conf('só as próprias', (await sino()).every((x) => !x.lida), true)
+  await falha('fila fechada', 'select * from notificacoes_fila')
+
+  // ler na tela também apaga a bolinha do sininho, só de quem leu
+  await dono(); const av = (await aviso({ titulo: 'Sininho' }))[0].id, fb = (await q(`insert into feedbacks(academia_id,aluno_id,autor_id,mensagem) values($1,$2,$3,'prova do sininho') returning id`, [ac, P.aluno, P.prof]))[0].id
+  const lida = async (n, alvo) => { await tela(n); return (await sino()).filter((x) => x.alvo === alvo).map((x) => x.lida) }
+  conf('aviso novo no sininho', [await lida('aluno', av), await lida('aluno2', av)], [[false], [false]]); conf('feedback novo no sininho', await lida('aluno', fb), [false])
+  await tela('aluno'); await q('select confirmar_leitura_aviso($1)', [av]); conf('aviso lido', [await lida('aluno', av), await lida('aluno2', av), await lida('aluno', fb)], [[true], [false], [false]])
+  await tela('aluno'); await q('select marcar_feedbacks_lidos()'); conf('feedback lido', await lida('aluno', fb), [true])
+  await dono(); await q('delete from avisos where id=$1', [av]); await q('delete from feedbacks where id=$1', [fb]); await q("delete from notificacoes_fila where split_part(chave,':',2) in ($1,$2)", [av, fb])
+
+  // abrir_app é a soma das funções que a tela chamaria
+  for (const n of ['dono', 'prof', 'aluno', 'pai', 'outro', 'adm']) { await tela(n); const a = (await q('select abrir_app() a'))[0].a, j = async (f, um) => JSON.parse(JSON.stringify((await q(um ? `select to_jsonb(${f}()) v` : `select coalesce(jsonb_agg(to_jsonb(x)),'[]') v from ${f}() x`))[0].v))
+    for (const [f, um] of [['meu_perfil', 1], ['cota_academias', 1], ['minhas_academias_detalhe'], ['meus_avisos_pendentes'], ['minhas_pendencias'], ['meus_feedbacks_novos'], ['meus_convites_graduacao'], ['minhas_notificacoes']]) conf(`abrir_app ${n} ${f}`, a[f], await j(f, um)) }
+  await tela('dono'); { const v = (await q(`select count(*)::int todos, count(*) filter (where role='ALUNO')::int alunos, count(*) filter (where faixa='PRETA')::int pretas, count(*) filter (where mensalidades_vencidas>0)::int pendentes from vw_alunos where academia_id=$1`, [ac]))[0]; conf('resumo dos alunos', (await q('select resumo_alunos($1) r', [ac]))[0].r, v); conf('havia alunos', v.alunos > 2, true) }
+
+  // quem escuta o quê
+  const ouve = async (n, c) => { await tela(n); return (await q('select pode_ouvir($1) p', [c]))[0].p }
+  for (const [n, c, r] of [['aluno', n1('aluno'), true], ['aluno', n1('aluno2'), false], ['adm', n1('aluno'), false], ['aluno', 'academia:' + ac, true], ['aluno', 'equipe:' + ac, false], ['prof', 'equipe:' + ac, true], ['dono', 'equipe:' + ac, true], ['outro', 'academia:' + ac, false], ['prof', 'equipe:' + ac2, false], ['adm', 'equipe:' + ac2, true], ['adm', 'sistema:app', true], ['dono', 'sistema:app', false], ['aluno', 'qualquer', false], ['aluno', '', false]]) conf(`${n} em ${c.split(':')[0]}`, await ouve(n, c), r)
+  await dono(); await canais(); await q(`select avisar_canais(array[$1],'x')`, [n1('aluno')]); for (const [n, c, r] of [['aluno', n1('aluno'), 1], ['aluno2', n1('aluno'), 0]]) { await tela(n); await q(`select set_config('realtime.topic',$1,false)`, [c]); conf('entrada no canal: ' + n, (await q('select 1 from realtime.messages')).length, r) }
+  await falha('aparelho não manda aviso', `insert into realtime.messages(topic,event,payload,extension) values('x','mudou','{}','broadcast')`); await falha('nem pela função', `select avisar_canais(array['x'],'y')`)
+
+  // o que cada mudança avisa
+  await dono(); await canais(); await db.exec('alter table presencas disable trigger user; alter table presencas enable trigger trg_ao_vivo_insert; alter table presencas enable trigger trg_ao_vivo_delete; alter table presencas enable trigger trg_ao_vivo_update')
+  const aula = (await q(`insert into aulas(filial_id,data,hora_inicio,hora_fim) values($1,current_date,'10:00','11:00') returning id`, [f1]))[0].id; await canais()
+  await q(`insert into presencas(aula_id,aluno_id,presente) values($1,$2,true),($1,$3,true)`, [aula, P.aluno, P.filho]); let m = await canais()
+  conf('check-in avisa a equipe, a pessoa e o responsável', so(m), ['equipe:' + ac, n1('aluno'), n1('filho'), n1('pai')].map((x) => x + ' presencas').sort()); conf('só o nome da tabela, em canal privado', m.every((x) => x.private && Object.keys(x.payload).join() === 't'), true)
+  await q('update presencas set aprovada_em=now() where aula_id=$1', [aula]); conf('aprovar em lote: um aviso por canal', (await canais()).length, 4); await q('update presencas set aprovada_em=now() where false'); conf('nada mudou, nada avisa', (await canais()).length, 0); await q('delete from presencas where aula_id=$1', [aula]); conf('excluir também avisa', (await canais()).length, 4)
+  await q('update profiles set ultimo_acesso=now()'); conf('entrar no app não avisa ninguém', (await canais()).length, 0)
+  await db.exec('alter table profiles enable trigger trg_ao_vivo_update'); await q('update profiles set ultimo_acesso=now()'); conf('mesmo com o gatilho ligado', (await canais()).length, 0)
+  await q(`update profiles set nome='Prof Novo' where id=$1`, [P.prof]); conf('nome do professor chega aos alunos', so(await canais()), ['academia:' + ac, 'equipe:' + ac, n1('prof')].map((x) => x + ' profiles').sort()); await q(`update profiles set nome='prof Silva' where id=$1`, [P.prof]); await canais()
+  await q(`update profiles set graus=2 where id=$1`, [P.aluno]); conf('grau do aluno é da equipe', so(await canais()), ['equipe:' + ac, n1('aluno')].map((x) => x + ' profiles').sort())
+  await q(`insert into horarios(filial_id,dia_semana,hora_inicio,hora_fim) values($1,1,'06:00','07:00')`, [f2]); conf('grade vai para todos', so(await canais()), ['academia:' + ac + ' horarios'])
+
+  // tempo real quebrado não impede nada
+  await db.exec('alter table realtime.messages rename to quebrada'); await q(`insert into horarios(filial_id,dia_semana,hora_inicio,hora_fim) values($1,2,'06:00','07:00')`, [f2]); conf('erro no tempo real não bloqueia', (await q(`select count(*)::int c from horarios where filial_id=$1 and hora_inicio='06:00'`, [f2]))[0].c, 2); await db.exec('alter table realtime.quebrada rename to messages')
+  for (const [papel, f] of ['abrir_app()', 'minhas_notificacoes()', 'marcar_notificacoes_lidas()', `resumo_alunos('${ac}')`, `pode_ouvir('x')`, 'meus_feedbacks_novos()'].map((f) => ['anon', f])) { await db.exec('set role ' + papel); await falha(papel + ' ' + f, 'select ' + f); await db.exec('reset role') }
+  await q('delete from notificacoes_fila'); await pings(); await canais()
 }
 
 // um erro na notificação nunca derruba o que a pessoa fez

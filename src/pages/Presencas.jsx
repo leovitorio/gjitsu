@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
   BadgeCheck,
@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
 import PassagensCatraca from '../components/PassagensCatraca'
@@ -69,13 +70,12 @@ export default function Presencas() {
 
   const podeAprovar = pode('aprovarPresenca')
 
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) {
       setLinhas([])
       setCarregando(false)
       return
     }
-    setCarregando(true)
 
     let consulta = supabase
       .from('vw_presencas')
@@ -93,13 +93,15 @@ export default function Presencas() {
       .order('aluno_nome')
       .limit(600)
 
+    if (!vale({ error })) return
     if (error) toastErro(traduzErro(error))
     setLinhas(data ?? [])
-    setMarcadas(new Set())
+    // o que continua na lista continua marcado
+    setMarcadas((m) => new Set((data ?? []).map((x) => x.id).filter((id) => m.has(id))))
     setCarregando(false)
   }, [academiaId, aba, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['presencas', 'profiles'], setCarregando)
 
   /* Uma aula = um bloco. A chave junta dia, hora e unidade: é o que identifica
      a turma para quem confere. */

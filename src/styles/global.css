@@ -302,51 +302,6 @@ h3 { font-size: 1.05rem; }
 }
 .user-chip:hover { background: var(--surface-2); border-color: var(--line); }
 
-/* O selo de pendência do cartão do perfil.
-   Fica SOBREPOSTO ao cartão, não dentro dele: o selo é clicável (abre o modal
-   com o carrossel) e botão dentro de botão é HTML inválido — o clique acabaria
-   indo para o cartão, abrindo o menu do usuário em vez do modal.
-   Com selo, o cartão reserva espaço à direita para o nome não passar por baixo. */
-.user-chip-area { position: relative; }
-.user-chip-area.com-alerta .user-chip { padding-right: 48px; }
-.chip-alerta {
-  position: absolute;
-  right: 29px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  padding: 0;
-  border: none;
-  background: none;
-  line-height: 0;
-  cursor: pointer;
-  color: var(--warn);
-}
-/* vermelho quando há mensalidade vencida: é a pendência que barra o tatame */
-.chip-alerta.atrasado { color: var(--danger); }
-.chip-alerta:hover { filter: brightness(1.18); }
-
-/* a bolinha da quantidade, no canto do sino */
-.chip-alerta-num {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
-  border-radius: 99px;
-  /* a borda na cor do fundo separa a bolinha do sino por trás dela */
-  border: 1.5px solid var(--bg);
-  background: currentColor;
-  font-size: 0.58rem;
-  font-weight: 700;
-  line-height: 1;
-}
-.chip-alerta-num span { color: #fff; }
-
 /* --------------------------- Topbar ------------------------------------ */
 .main { display: flex; flex-direction: column; min-width: 0; }
 
@@ -381,6 +336,145 @@ h3 { font-size: 1.05rem; }
   flex: none;
 }
 .icon-btn:hover { background: var(--surface-2); color: var(--text); border-color: var(--line-2); }
+
+/* ---------------------------- Sininho ---------------------------------- */
+.sino { position: relative; }
+.sino.com-novas { color: var(--text); }
+.sino-num {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 99px;
+  /* a borda na cor do fundo separa o número do botão */
+  border: 2px solid var(--bg);
+  box-sizing: content-box;
+  background: var(--brand);
+  color: #fff;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1;
+  animation: sino-chegou 0.35s cubic-bezier(0.2, 0.9, 0.35, 1.4);
+}
+/* mensalidade vencida: é a pendência que barra o tatame */
+.sino-num.atrasado { background: var(--danger); }
+@keyframes sino-chegou { from { transform: scale(0.4); } }
+
+/* preso ao topo da tela, como a própria barra: não precisa medir o botão */
+.sino-painel {
+  position: fixed;
+  z-index: 60;
+  top: calc(var(--topbar-h) + 8px);
+  right: clamp(14px, 3vw, 30px);
+  width: 392px;
+  max-height: min(620px, calc(100dvh - var(--topbar-h) - 28px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-3);
+  outline: none;
+  animation: sel-in 0.16s cubic-bezier(0.2, 0.9, 0.35, 1.1) both;
+  transform-origin: top right;
+}
+.sino-topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.sino-lista { overflow-y: auto; overscroll-behavior: contain; padding: 6px; flex: 1; min-height: 0; }
+.sino-secao {
+  display: block;
+  padding: 10px 12px 6px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.sino-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 12px;
+  border: none;
+  border-radius: var(--r);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sino-item:hover, .sino-item:focus-visible { background: var(--surface-2); }
+.sino-item.nova { background: var(--brand-soft); }
+.sino-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.sino-ico.atrasado { background: var(--danger-soft); color: var(--danger); }
+.sino-texto { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 0.86rem; line-height: 1.4; }
+.sino-texto b { font-weight: 600; }
+.sino-texto > span {
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.sino-texto small { color: var(--text-3); font-size: 0.74rem; }
+.sino-ponto { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 99px; background: var(--brand); }
+.sino-vazio {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 44px 20px;
+  color: var(--text-3);
+  font-size: 0.88rem;
+}
+.sino-ativar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 18px;
+  border: none;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 0.84rem;
+  text-align: left;
+  cursor: pointer;
+}
+.sino-ativar span { flex: 1; }
+.sino-ativar b { color: var(--brand-2); }
+
+@media (max-width: 620px) {
+  /* no celular o tema fica no menu da pessoa: o lugar é do sininho */
+  .topbar .tema-btn { display: none; }
+  .sino-painel {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-height: calc(100dvh - var(--topbar-h) - var(--bottomnav-h) - 24px - env(safe-area-inset-bottom));
+  }
+}
 
 .page {
   padding: clamp(16px, 3vw, 30px);
@@ -1456,7 +1550,7 @@ table.table { width: 100%; border-collapse: collapse; min-width: 620px; }
 /* celular: o dia vira título acima dos treinos, e os dias sem treino saem
    da rolagem — viram uma linha só no fim (.grade-folgas) */
 @container grade (max-width: 560px) {
-  .grade-col { grid-template-columns: 1fr; gap: 12px; }
+  .grade-col { grid-template-columns: 1fr; gap: 12px; content-visibility: auto; contain-intrinsic-height: auto 480px; }
   .grade-col.vazia { display: none; }
   .grade-folgas { display: block; margin-top: 18px; }
   /* sem isto, um domingo de folga deixaria o fio sobrando antes do 1º dia */
@@ -3252,6 +3346,17 @@ button.check-row:disabled:hover { border-color: var(--line); }
   gap: 14px;
   background: var(--bg);
 }
+/* resposta rápida não chega a mostrar o aviso: só aparece quem demora */
+.carregando {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 12px;
+  color: var(--text-3);
+  animation: carregando 0.2s 0.18s both;
+}
+@keyframes carregando { from { opacity: 0; } }
+
 .spinner {
   width: 30px;
   height: 30px;
@@ -3290,6 +3395,8 @@ button.check-row:disabled:hover { border-color: var(--line); }
   border-bottom: 1px solid var(--line);
 }
 .list-item:last-child { border-bottom: none; }
+/* lista comprida: o que está fora da tela não é desenhado */
+.list > .list-item:nth-child(n + 25) { content-visibility: auto; contain-intrinsic-height: auto 62px; }
 
 /* A lista dentro de um cartão alinha com o título do cabeçalho, como as
    tabelas. O recuo vai no ITEM, não na lista: assim a linha separadora
@@ -3444,7 +3551,11 @@ button.check-row:disabled:hover { border-color: var(--line); }
   .table-cards table.table { min-width: 0; display: block; width: 100%; }
   .table-cards thead { display: none; }
   .table-cards tbody { display: block; }
+  /* o cartão fora da tela só é desenhado quando a rolagem chega perto dele: a
+     lista de alunos abre sem montar os quarenta de uma vez */
   .table-cards tbody tr {
+    content-visibility: auto;
+    contain-intrinsic-height: auto 190px;
     display: grid;
     gap: 7px;
     padding: 13px;
@@ -3507,6 +3618,8 @@ button.check-row:disabled:hover { border-color: var(--line); }
   .table-cards-lg thead { display: none; }
   .table-cards-lg tbody { display: block; }
   .table-cards-lg tbody tr {
+    content-visibility: auto;
+    contain-intrinsic-height: auto 220px;
     display: grid;
     gap: 7px;
     padding: 13px;

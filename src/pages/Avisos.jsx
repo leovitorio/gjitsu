@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
   BellRing,
@@ -16,6 +16,7 @@ import {
   Users,
 } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import EscolhaAcademia from '../components/EscolhaAcademia'
@@ -132,13 +133,12 @@ export default function Avisos() {
   const [vendo, setVendo] = useState(null)
   const [leituras, setLeituras] = useState(null)
 
-  const carregar = useCallback(async () => {
+  const buscar = useCallback(async (vale) => {
     if (!academiaId) {
       setLista([])
       setCarregando(false)
       return
     }
-    setCarregando(true)
 
     const [a, f] = await Promise.all([
       supabase
@@ -150,13 +150,14 @@ export default function Avisos() {
       supabase.from('filiais').select('id, nome').eq('academia_id', academiaId).eq('status', 'ATIVO').order('nome'),
     ])
 
+    if (!vale(a, f)) return
     if (a.error) toastErro(traduzErro(a.error))
     setLista(a.data ?? [])
     setFiliais(f.data ?? [])
     setCarregando(false)
   }, [academiaId, toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['avisos', 'aviso_leituras', 'academia_membros', 'filiais'], setCarregando)
 
   const comSituacao = useMemo(() => lista.map((a) => ({ ...a, sit: situacao(a) })), [lista])
 

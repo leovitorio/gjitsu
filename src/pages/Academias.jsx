@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Building2, Check, CreditCard, MapPin, Pencil, Plus, Search, Trash2, Users } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
+import { useCarga } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import { useToast } from '../lib/toast'
@@ -61,18 +62,18 @@ export default function Academias() {
   const [form, setForm] = useState(VAZIO)
   const [salvando, setSalvando] = useState(false)
 
-  const carregar = useCallback(async () => {
-    setCarregando(true)
+  const buscar = useCallback(async (vale) => {
     const { data: rows, error } = await supabase
       .from('vw_academias')
       .select('*')
       .order('created_at', { ascending: false })
+    if (!vale({ error })) return
     if (error) toastErro(traduzErro(error))
     setLista(rows ?? [])
     setCarregando(false)
   }, [toastErro])
 
-  useEffect(() => { carregar() }, [carregar])
+  const carregar = useCarga(buscar, ['academias', 'filiais', 'academia_membros', 'assinaturas'], setCarregando)
 
   function abrirNova() {
     setForm(VAZIO)
