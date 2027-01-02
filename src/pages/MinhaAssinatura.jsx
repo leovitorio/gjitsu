@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Building2, CreditCard, MapPin, QrCode } from 'lucide-react'
+import { Building2, CreditCard, Lock, MapPin, QrCode } from 'lucide-react'
 import { supabase, traduzErro } from '../lib/supabase'
 import { useAoVivo } from '../lib/aoVivo'
 import { useAuth } from '../lib/auth'
 import { useAcademia } from '../lib/academia'
 import { useToast } from '../lib/toast'
-import { data as fmtData, dataHora, moeda, numero } from '../lib/format'
-import { PERIODO, buscarPix, diasParaVencer, emAberto, gerarPix, nomeCobranca, situacaoPagamento, verificarPix } from '../lib/assinatura'
+import { data as fmtData, dataHora, hojeISO, moeda, numero } from '../lib/format'
+import { PERIODO, buscarPix, diasParaVencer, emAberto, gerarPix, nomeCobranca, situacaoPagamento, ultimoDia, verificarPix } from '../lib/assinatura'
 import PixModal from '../components/PixModal'
 import { Alert, Badge, Button, Card, CardHead, Empty, Loading, TableWrap } from '../components/ui'
 
@@ -20,6 +20,7 @@ import { Alert, Badge, Button, Card, CardHead, Empty, Loading, TableWrap } from 
 function situacao(a) {
   if (a.status === 'SUSPENSA') return { label: 'Suspensa', tom: 'warn' }
   if (a.status === 'CANCELADA') return { label: 'Cancelada' }
+  if (a.bloqueada) return { label: 'Bloqueada', tom: 'danger' }
   if (!a.vigente) return { label: 'Vencida', tom: 'danger' }
   return a.status === 'TESTE' ? { label: 'Em teste', tom: 'info' } : { label: 'Em dia', tom: 'ok' }
 }
@@ -116,6 +117,7 @@ export default function MinhaAssinatura() {
   const s = a && situacao(a)
   const dias = a && diasParaVencer(a.valida_ate)
   const motivo = a && impedimento(a, plano)
+  const limite = ultimoDia(a?.bloqueia_em)
   const economia = plano?.valor_mensal > 0 && plano?.valor_anual > 0 ? plano.valor_mensal * 12 - plano.valor_anual : 0
 
   return (
@@ -158,10 +160,20 @@ export default function MinhaAssinatura() {
       </Card>
       )}
 
+      {a?.bloqueada ? (
+        <Alert tom="error" icon={Lock}>
+          Sua academia está <b>só para consulta</b>: você e a equipe veem tudo, mas não alteram nada. Os alunos continuam
+          fazendo check-in.{!motivo && ' O acesso volta sozinho assim que o Pix for pago.'}
+        </Alert>
+      ) : dias < 0 && limite && (
+        <Alert tom="error" icon={CreditCard}>
+          Pague {limite === hojeISO() ? <b>hoje</b> : <>até <b>{fmtData(limite)}</b></>} para o acesso não ser bloqueado.
+        </Alert>
+      )}
       {motivo && <Alert tom="info" icon={CreditCard}>{motivo}</Alert>}
       {a && !motivo && (
         <Card>
-          <CardHead title="Pagar com Pix" subtitle={dias < 0 ? 'O novo período começa hoje' : 'O novo período soma ao que ainda falta'} />
+          <CardHead title="Pagar com Pix" subtitle="O dia do vencimento continua o mesmo" />
           <div className="card-body grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))' }}>
             {['MENSAL', 'ANUAL'].map((p) => {
               const valor = p === 'MENSAL' ? plano.valor_mensal : plano.valor_anual
@@ -171,7 +183,8 @@ export default function MinhaAssinatura() {
                   <div className="small dim">{PERIODO[p]}</div>
                   <b style={{ fontSize: '1.4rem' }}>{moeda(valor)}</b>
                   <div className="small dim">
-                    {p === 'MENSAL' ? 'Mais 1 mês' : economia > 0 ? `Mais 1 ano · economia de ${moeda(economia)}` : 'Mais 1 ano'}
+                    Passa a valer até {fmtData(p === 'MENSAL' ? a.renova_mensal : a.renova_anual)}
+                    {p === 'ANUAL' && economia > 0 && ` · economia de ${moeda(economia)}`}
                   </div>
                   <Button variant="primary" icon={QrCode} loading={gerando === p} disabled={Boolean(gerando)} onClick={() => pagar(p, gerarPix)}>
                     Gerar Pix

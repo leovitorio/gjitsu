@@ -2521,6 +2521,42 @@ as $$
      and (p_valida_ate is null or p_valida_ate >= (now() at time zone 'America/Sao_Paulo')::date);
 $$;
 
+-- O primeiro dia bloqueado. Vence num dia, aceita o pagamento por mais 5 e
+-- bloqueia no seguinte: vence dia 5, paga até dia 10, bloqueia dia 11. Suspensa
+-- ou cancelada pelo ADM bloqueia na hora. Nulo = não bloqueia: sem vencimento, ou
+-- sem plano com preço — quem não consegue gerar o Pix não é punido por isso.
+create or replace function public.assinatura_bloqueio(p_status text, p_valida_ate date, p_tem_preco boolean)
+returns date
+language sql
+stable
+as $$
+  select case when p_status in ('SUSPENSA','CANCELADA') then (now() at time zone 'America/Sao_Paulo')::date
+              when p_tem_preco then p_valida_ate + 6 end;
+$$;
+
+-- O período que um pagamento feito em p_dia compra. O vencimento não anda com
+-- o atraso: quem vence dia 5 e paga dia 8 continua vencendo dia 5. Meses
+-- inteiros parados não são cobrados — conta a partir do último vencimento já
+-- passado. Sem vencimento ainda (o primeiro registro do ADM), vale o dia 5 mais
+-- perto do pagamento.
+create or replace function public.assinatura_ciclo(
+  p_valida_ate date, p_periodo text, p_dia date, out de date, out ate date
+)
+language plpgsql
+immutable
+as $$
+declare
+  v_base  date := coalesce(p_valida_ate, (date_trunc('month', p_dia + 11) + interval '4 days')::date);
+  v_meses int  := 0;
+begin
+  if p_dia > v_base then
+    v_meses := extract(year from age(p_dia, v_base)) * 12 + extract(month from age(p_dia, v_base));
+  end if;
+  de  := (v_base + make_interval(months => v_meses))::date;
+  ate := (v_base + make_interval(months => v_meses + case p_periodo when 'ANUAL' then 12 else 1 end))::date;
+end;
+$$;
+
 -- A assinatura de uma pessoa com os limites já resolvidos: os próprios da
 -- assinatura valem sobre os do plano. É peça interna das funções de cota — o
 -- execute sai de `authenticated` na seção 10, para ninguém ler pela API o
@@ -2598,6 +2634,7 @@ declare
   v_fil    integer;
   v_max    integer;
   v_maxf   integer;
+  v_bloq   date;
 begin
   if auth.uid() is null then
     return json_build_object('pode', false, 'motivo', 'Entre na sua conta.');
@@ -2627,7 +2664,14 @@ begin
   v_max  := coalesce(v_a.max_academias, 0);
   v_maxf := coalesce(v_a.max_filiais, 0);
 
+  select public.assinatura_bloqueio(s.status, s.valida_ate, greatest(pl.valor_mensal, pl.valor_anual) > 0) into v_bloq
+    from public.assinaturas s
+    left join public.planos_sistema pl on pl.id = s.plano_id
+   where s.user_id = auth.uid();
+
   return json_build_object(
+    'bloqueia_em',    v_bloq,
+    'bloqueada',      coalesce(v_bloq <= (now() at time zone 'America/Sao_Paulo')::date, false),
     'adm',            false,
     'assinante',      true,
     'vigente',        v_a.vigente,
@@ -3088,6 +3132,27 @@ as $$
 $$;
 
 comment on function public.minhas_academias_equipe() is 'Academias em que o usuário é equipe (direção, professor, instrutor) ou ADM. Nunca o aluno.';
+
+-- Dessas, as que estão só para consulta: a assinatura do dono passou do prazo
+-- de pagamento, ou o ADM a suspendeu. Vazio para o aluno e para o ADM.
+create or replace function public.minhas_academias_bloqueadas()
+returns setof uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select a.id
+    from public.assinaturas s
+    join public.academias a on a.dono_id = s.user_id
+    left join public.planos_sistema pl on pl.id = s.plano_id
+   where public.assinatura_bloqueio(s.status, s.valida_ate, greatest(pl.valor_mensal, pl.valor_anual) > 0)
+         <= (now() at time zone 'America/Sao_Paulo')::date
+     and not public.is_adm()
+     and a.id in (select public.minhas_academias_equipe());
+$$;
+
+comment on function public.minhas_academias_bloqueadas() is 'Academias em que o usuário é equipe e que estão só para consulta, por falta de pagamento da assinatura.';
 
 -- Pode gerir a filial informada?
 -- ADM; dono da academia (MESTRE_ADM); MESTRE da academia; responsável pela
@@ -3937,7 +4002,9 @@ returns table (
   filial_nome text,
   -- vai junto para que toda tela saiba, sem uma consulta a mais, quais
   -- modalidades esta academia oferece (03.2.1)
-  modalidades text[]
+  modalidades text[],
+  -- assinatura do dono vencida além do prazo: a equipe só consulta (seção 18)
+  so_consulta boolean
 )
 language sql
 stable
@@ -3951,7 +4018,8 @@ as $$
     public.meu_papel(a.id),
     am.filial_id,
     f.nome,
-    a.modalidades
+    a.modalidades,
+    a.id in (select public.minhas_academias_bloqueadas())
   from public.academias a
   left join public.academia_membros am
          on am.academia_id = a.id and am.user_id = auth.uid()
@@ -9276,10 +9344,19 @@ select
   (select count(*)
      from public.filiais f
      join public.academias x on x.id = f.academia_id
-    where x.dono_id = a.user_id)::integer                                  as filiais_usadas
+    where x.dono_id = a.user_id)::integer                                  as filiais_usadas,
+  b.bloqueia_em,
+  coalesce(b.bloqueia_em <= b.hoje, false) as bloqueada,
+  -- até quando vale se pagar hoje: a tela mostra antes de gerar o Pix
+  (public.assinatura_ciclo(a.valida_ate, 'MENSAL', b.hoje)).ate as renova_mensal,
+  (public.assinatura_ciclo(a.valida_ate, 'ANUAL',  b.hoje)).ate as renova_anual
 from public.assinaturas a
 join public.profiles p on p.id = a.user_id
-left join public.planos_sistema pl on pl.id = a.plano_id;
+left join public.planos_sistema pl on pl.id = a.plano_id
+cross join lateral (
+  select (now() at time zone 'America/Sao_Paulo')::date as hoje,
+         public.assinatura_bloqueio(a.status, a.valida_ate, greatest(pl.valor_mensal, pl.valor_anual) > 0) as bloqueia_em
+) b;
 
 -- ---------------------------------------------------------------------------
 -- Quem TREINA em cada academia. Parte do VÍNCULO, não do perfil: quem é aluno
@@ -12730,7 +12807,8 @@ create trigger trg_notificar after insert or update on public.pedidos_loja
 --   aviso programado   no dia em que entra no ar
 --   aviso recorrente   no primeiro dia de cada ocorrência
 --   mensalidade        no dia do vencimento e, se seguir em aberto, 3 dias depois
---   assinatura GJITSU  7, 3 e 0 dias antes de vencer, e 3 dias depois (ao dono)
+--   assinatura GJITSU  nos 2 dias antes, no dia e todo dia depois, até o do
+--                      bloqueio (ao dono, o Mestre ADM que paga)
 -- ---------------------------------------------------------------------------
 create or replace function public.rotina_notificacoes()
 returns void
@@ -12778,18 +12856,24 @@ begin
 
     -- só quem tem plano com preço: é quem consegue gerar o Pix
     for r in
-      select s.user_id, s.valida_ate
+      select s.user_id, s.valida_ate, s.valida_ate - v_hoje as dias, to_char(s.valida_ate + 5, 'DD/MM') as prazo
         from public.assinaturas s
         join public.planos_sistema pl on pl.id = s.plano_id
        where s.status in ('ATIVA', 'TESTE')
          and coalesce(pl.valor_mensal, pl.valor_anual, 0) > 0
-         and s.valida_ate in (v_hoje + 7, v_hoje + 3, v_hoje, v_hoje - 3)
+         and s.valida_ate between v_hoje - 6 and v_hoje + 2
     loop
       perform public.notificar(array[r.user_id],
-        case when r.valida_ate < v_hoje then 'Assinatura vencida' else 'Assinatura do GJITSU' end,
-        case when r.valida_ate < v_hoje then 'Sua assinatura venceu em ' || to_char(r.valida_ate, 'DD/MM')
-             when r.valida_ate = v_hoje then 'Sua assinatura vence hoje'
-             else 'Sua assinatura vence em ' || (r.valida_ate - v_hoje) || ' dias' end
+        case when r.dias >= 0  then 'Assinatura do GJITSU'
+             when r.dias = -6  then 'Acesso bloqueado'
+             when r.dias = -5  then 'Último dia para pagar a assinatura'
+             else 'Assinatura vencida' end,
+        case when r.dias = 2   then 'Sua assinatura vence em 2 dias, ' || to_char(r.valida_ate, 'DD/MM')
+             when r.dias = 1   then 'Sua assinatura vence amanhã, ' || to_char(r.valida_ate, 'DD/MM')
+             when r.dias = 0   then 'Sua assinatura vence hoje'
+             when r.dias = -6  then 'Sua assinatura não foi paga, e a academia está só para consulta. O acesso volta assim que o pagamento cair'
+             when r.dias = -5  then 'Sua assinatura venceu em ' || to_char(r.valida_ate, 'DD/MM') || '. Sem o pagamento de hoje, o acesso é bloqueado amanhã'
+             else 'Sua assinatura venceu em ' || to_char(r.valida_ate, 'DD/MM') || '. Pague até ' || r.prazo || ' para o acesso não ser bloqueado' end
           || '. Gere o Pix em Minha assinatura.',
         '/assinatura', 'assinatura:' || r.valida_ate || ':' || (r.valida_ate - v_hoje));
     end loop;
@@ -13103,8 +13187,8 @@ $$;
 
 -- ---------------------------------------------------------------------------
 -- Avança a validade por um período pago em p_dia. Serve ao Pix e ao registro
--- manual. Quem paga em dia não perde os dias que faltam; quem paga atrasado
--- recomeça do dia em que pagou, sem pagar pelo tempo parado. Suspensa ou
+-- manual. Quem paga antes não perde os dias que faltam; quem paga atrasado
+-- continua vencendo no mesmo dia do mês (public.assinatura_ciclo). Suspensa ou
 -- cancelada continua assim: a situação é do ADM.
 --
 -- p_iniciar: assinatura sem vencimento passa a ter um, contado de p_dia. Só o
@@ -13127,8 +13211,7 @@ begin
   end if;
 
   anterior := v_a.valida_ate;
-  de  := greatest(v_a.valida_ate, p_dia); -- greatest ignora nulo
-  ate := (de + case p_periodo when 'ANUAL' then interval '1 year' else interval '1 month' end)::date;
+  select c.de, c.ate into de, ate from public.assinatura_ciclo(v_a.valida_ate, p_periodo, p_dia) c;
   update public.assinaturas
      set valida_ate = ate,
          status     = case when status = 'TESTE' then 'ATIVA' else status end
@@ -14140,6 +14223,157 @@ grant execute on function
   public.resumo_alunos(uuid),
   public.pode_ouvir(text)
 to authenticated;
+
+
+-- ============================================================================
+-- 18. ASSINATURA EM ATRASO: A ACADEMIA FICA SÓ PARA CONSULTA
+-- ----------------------------------------------------------------------------
+-- Passado o prazo (public.assinatura_bloqueio), o dono e a equipe continuam
+-- vendo tudo, mas não gravam nada da gestão. Pagou, volta na hora: nada é
+-- apagado nem muda de situação.
+--
+-- Não param: o aluno (check-in, pedidos, convites, perfil), a catraca (grava
+-- sem usuário logado), o que cada um da equipe faz por si (o próprio check-in,
+-- a própria leitura) e o ADM do sistema.
+--
+-- O cadastro das pessoas (profiles) fica de fora: só a própria pessoa, o
+-- responsável e o ADM o alteram.
+--
+-- É por COMANDO, como o tempo real: uma consulta por gravação, não por linha. E
+-- é gatilho, não policy, para alcançar também as funções SECURITY DEFINER e
+-- para dizer o motivo, em vez de "sem permissão".
+-- ============================================================================
+create or replace function public.recusar_sem_assinatura()
+returns void
+language plpgsql
+as $$
+begin
+  raise exception 'Alterações bloqueadas: a assinatura do GJITSU desta academia não está em dia. Assim que for regularizada, tudo volta a funcionar.';
+end;
+$$;
+
+-- argumentos: como chegar à academia e, se houver, de quem é a linha (a da
+-- própria pessoa ou de um dependente passa)
+create or replace function public.tg_assinatura_bloqueio()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_bloqueadas uuid[];
+  v_achou      boolean;
+begin
+  if auth.uid() is null then
+    return null;
+  end if;
+  v_bloqueadas := array(select public.minhas_academias_bloqueadas());
+  if cardinality(v_bloqueadas) = 0 then
+    return null;
+  end if;
+
+  execute format('select exists (select 1 from mudadas m where (%s) = any ($1)', tg_argv[0])
+    || case when tg_argv[1] <> '' then
+         format(' and (%1$s) is distinct from auth.uid() and (%1$s) not in (select public.meus_dependentes())', tg_argv[1]) else '' end
+    || ')'
+    into v_achou using v_bloqueadas;
+  if v_achou then
+    perform public.recusar_sem_assinatura();
+  end if;
+  return null;
+end;
+$$;
+
+do $$
+declare
+  r record;
+  e text;
+  v_filial   constant text := '(select f.academia_id from public.filiais f where f.id = m.filial_id)';
+  v_horario  constant text := '(select f.academia_id from public.horarios h join public.filiais f on f.id = h.filial_id where h.id = m.horario_id)';
+  v_aula     constant text := '(select f.academia_id from public.aulas a join public.filiais f on f.id = a.filial_id where a.id = m.aula_id)';
+  v_plano    constant text := '(select pt.academia_id from public.planos_treino pt where pt.id = m.plano_id)';
+  v_lista    constant text := '(select l.academia_id from public.graduacao_listas l where l.id = m.lista_id)';
+  v_catraca  constant text := '(select c.academia_id from public.catracas c where c.id = m.catraca_id)';
+begin
+  for r in
+    select * from (values
+      ('academias',               'm.id',          ''),
+      ('filiais',                 'm.academia_id', ''),
+      ('horarios',                v_filial,        ''),
+      ('horario_professores',     v_horario,       ''),
+      ('avisos',                  'm.academia_id', ''),
+      ('tecnicas',                'm.academia_id', ''),
+      ('planos_treino',           'm.academia_id', ''),
+      ('plano_horarios',          v_plano,         ''),
+      ('plano_itens',             v_plano,         ''),
+      ('produtos',                'm.academia_id', ''),
+      ('graduacao_matriz',        'm.academia_id', ''),
+      ('graduacao_listas',        'm.academia_id', ''),
+      ('graduacao_lista_itens',   v_lista,         ''),
+      ('graduacao_presencas',     v_lista,         'm.user_id'),
+      ('graduacoes',              'm.academia_id', 'm.aluno_id'),
+      ('certificado_config',      'm.academia_id', ''),
+      ('academia_membros',        'm.academia_id', 'm.user_id'),
+      ('membros',                 v_filial,        'm.user_id'),
+      ('solicitacoes',            'm.academia_id', 'm.user_id'),
+      ('convite_links',           'm.academia_id', ''),
+      ('presencas',               v_aula,          'm.aluno_id'),
+      ('feedbacks',               'm.academia_id', 'm.aluno_id'),
+      ('planos',                  'm.academia_id', ''),
+      ('contratos',               v_filial,        ''),
+      ('mensalidades',            v_filial,        ''),
+      ('trancamentos',            'm.academia_id', ''),
+      ('lancamentos',             'm.academia_id', ''),
+      ('lancamentos_recorrentes', 'm.academia_id', ''),
+      ('pedidos_loja',            'm.academia_id', 'm.user_id'),
+      ('aulas_experimentais',     'm.academia_id', ''),
+      ('aulas_ministradas',       'm.academia_id', ''),
+      ('professor_valores',       'm.academia_id', ''),
+      ('professor_valores_hist',  'm.academia_id', ''),
+      ('catracas',                'm.academia_id', ''),
+      ('catraca_usuarios',        v_catraca,       ''),
+      ('catraca_passagens',       'm.academia_id', '')
+    ) v(tabela, academia, pessoa)
+  loop
+    foreach e in array array['insert', 'update', 'delete'] loop
+      execute format('drop trigger if exists trg_assinatura_%s on public.%I', e, r.tabela);
+      -- apagar a academia inteira continua sendo direito do dono
+      continue when r.tabela = 'academias' and e <> 'update';
+      execute format('create trigger trg_assinatura_%s after %s on public.%I referencing %s table as mudadas
+                        for each statement execute function public.tg_assinatura_bloqueio(%L, %L)',
+                     e, e, r.tabela, case e when 'delete' then 'old' else 'new' end, r.academia, r.pessoa);
+    end loop;
+  end loop;
+end $$;
+
+-- O dono recebe o aviso de tempo real no canal dele; a equipe, no da academia:
+-- o pagamento caiu, a faixa some da tela de todos.
+create or replace function public.tg_ao_vivo_assinatura()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.avisar_canais(
+    (select array_agg(distinct 'equipe:' || a.id) from mudadas m join public.academias a on a.dono_id = m.user_id), 'assinaturas');
+  return null;
+exception when others then
+  raise warning 'Tempo real: equipe não avisada da assinatura: %', sqlerrm;
+  return null;
+end;
+$$;
+drop trigger if exists trg_ao_vivo_equipe on public.assinaturas;
+create trigger trg_ao_vivo_equipe after update on public.assinaturas
+  referencing new table as mudadas
+  for each statement execute function public.tg_ao_vivo_assinatura();
+
+revoke execute on function
+  public.minhas_academias_bloqueadas(),
+  public.recusar_sem_assinatura(),
+  public.tg_assinatura_bloqueio(),
+  public.tg_ao_vivo_assinatura()
+from public, anon, authenticated;
 
 
 -- Conferência da seção 13, e a última coisa que este arquivo mostra: todas as academias

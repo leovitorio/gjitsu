@@ -70,6 +70,8 @@ export function AcademiaProvider({ children }) {
       // Planejamento e Técnicas leem daqui — banco antigo devolve indefinido,
       // e cada tela cai no padrão.
       modalidades: a.modalidades ?? null,
+      // assinatura do dono em atraso: a equipe consulta, mas não grava
+      soConsulta: Boolean(a.so_consulta),
     }))
     setAcademias((atual) => manter(atual, lista))
     gravarCartao(userId, { academias: lista, cota: cotaNova })

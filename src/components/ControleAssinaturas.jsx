@@ -3,7 +3,7 @@ import { BadgeDollarSign, CalendarClock, CreditCard, MessageCircle, Pencil, Plus
 import { supabase, traduzErro } from '../lib/supabase'
 import { useToast } from '../lib/toast'
 import { data as fmtData, hojeISO, linkWhatsapp, moeda, numero, primeiroNome } from '../lib/format'
-import { AVISAR_COM, FORMAS_MANUAIS, PERIODO, diasParaVencer, mesDe, valorDigitado } from '../lib/assinatura'
+import { AVISAR_COM, FORMAS_MANUAIS, PERIODO, diasParaVencer, mesDe, ultimoDia, valorDigitado } from '../lib/assinatura'
 import { Alert, Avatar, Badge, Button, Card, Empty, Input, Modal, Select, SelectMenu, Stat, TableWrap } from './ui'
 
 /*
@@ -18,6 +18,7 @@ function cobranca(a) {
   if (a.status === 'CANCELADA') return { tipo: 'FORA', label: 'Cancelada' }
   const dias = diasParaVencer(a.valida_ate)
   if (dias == null) return { tipo: 'SEM_DATA', label: 'Sem vencimento', tom: 'info' }
+  if (a.bloqueada) return { tipo: 'ATRASADA', label: `Bloqueada · ${-dias} dias`, tom: 'danger' }
   if (dias < 0) return { tipo: 'ATRASADA', label: dias === -1 ? 'Atrasada 1 dia' : `Atrasada ${-dias} dias`, tom: 'danger' }
   if (dias <= AVISAR_COM) return { tipo: 'VENCENDO', label: dias === 0 ? 'Vence hoje' : dias === 1 ? 'Vence amanhã' : `Vence em ${dias} dias`, tom: 'warn' }
   return { tipo: 'EM_DIA', label: 'Em dia', tom: 'ok' }
@@ -33,7 +34,10 @@ const FILTROS = [
 ]
 
 function textoCobranca(a, tipo) {
-  const quando = tipo === 'ATRASADA' ? `venceu em ${fmtData(a.valida_ate)}` : `vence em ${fmtData(a.valida_ate)}`
+  const limite = ultimoDia(a.bloqueia_em)
+  const quando = tipo !== 'ATRASADA' ? `vence em ${fmtData(a.valida_ate)}`
+    : `venceu em ${fmtData(a.valida_ate)}` + (a.bloqueada ? ', e a academia está só para consulta até o pagamento'
+      : limite ? `. Pague até ${fmtData(limite)} para o acesso não ser bloqueado` : '')
   const link = `${window.location.origin}${import.meta.env.BASE_URL}assinatura`
   return `Olá, ${primeiroNome(a.nome)}! Sua assinatura do GJITSU${a.plano_nome ? ` (plano ${a.plano_nome})` : ''} ${quando}. Para pagar com Pix, é só abrir: ${link}`
 }
@@ -217,10 +221,8 @@ export default function ControleAssinaturas({ assinaturas, pagamentos, aoCriar, 
             </div>
             <Alert tom="info" icon={CalendarClock}>
               {!baixa.linha.valida_ate
-                ? 'Esta assinatura não tem vencimento. Ao registrar, ela passa a ter um, contado da data do pagamento.'
-                : diasParaVencer(baixa.linha.valida_ate) < 0
-                  ? 'Está atrasada: o novo período conta da data do pagamento.'
-                  : `O novo período soma ao vencimento atual, ${fmtData(baixa.linha.valida_ate)}.`}
+                ? 'Esta assinatura não tem vencimento. Ao registrar, ela passa a vencer todo dia 5.'
+                : `O vencimento atual é ${fmtData(baixa.linha.valida_ate)}. O próximo cai no mesmo dia do mês, mesmo que o pagamento tenha atrasado.`}
             </Alert>
           </form>
         )}

@@ -173,6 +173,13 @@ await falha('senha da catraca', 'select senha from catracas'); await db.exec('re
   const grava = (id, mp) => q(`select cobranca_gravar($1,$2,'000201','aW1n', now()+interval '1 day')`, [id, mp])
   const paga = async (id, mp, v = 79) => (await q('select cobranca_confirmar($1,$2,$3,now()) j', [id, mp, v]))[0].j
   const pl = (await q(`select id from planos_sistema where nome='Inicial'`))[0].id
+  const ciclo = async (v, per, dia) => (await q('select ate::text a from assinatura_ciclo($1,$2,$3)', [v, per, dia]))[0].a
+  for (const [v, per, dia, ate] of [
+    ['2027-01-05', 'MENSAL', '2027-01-03', '2027-02-05'], ['2027-01-05', 'MENSAL', '2027-01-05', '2027-02-05'], ['2027-01-05', 'MENSAL', '2027-01-08', '2027-02-05'],
+    ['2027-01-05', 'MENSAL', '2027-02-04', '2027-02-05'], ['2027-01-05', 'MENSAL', '2027-02-05', '2027-03-05'], ['2027-01-05', 'MENSAL', '2027-04-20', '2027-05-05'],
+    ['2027-03-05', 'MENSAL', '2027-01-08', '2027-04-05'], ['2027-01-05', 'ANUAL', '2027-01-10', '2028-01-05'], ['2027-01-31', 'MENSAL', '2027-01-31', '2027-02-28'],
+    [null, 'MENSAL', '2027-01-02', '2027-02-05'], [null, 'MENSAL', '2027-01-20', '2027-02-05'], [null, 'MENSAL', '2027-01-21', '2027-03-05'], [null, 'ANUAL', '2026-12-25', '2028-01-05'],
+  ]) conf(`ciclo ${v} ${per} pago em ${dia}`, await ciclo(v, per, dia), ate)
   await q('delete from assinaturas where user_id=$1', [P.dono])
   await recusa('sem assinatura', 'não tem uma assinatura', 'select cobranca_abrir($1,$2)', [P.dono, 'MENSAL'])
   await q(`insert into assinaturas(user_id,plano_id,status) values($1,$2,'TESTE')`, [P.dono, pl])
@@ -186,7 +193,7 @@ await falha('senha da catraca', 'select senha from catracas'); await db.exec('re
   await novos(); const v1 = await mais(v0, '1 month'); conf('confirma', await paga(c.id, '111'), { ok: true, repetido: false, valida_ate: v1 })
   conf('soma ao que faltava e ativa', await valida(), { v: v1, s: 'ATIVA' }); conf('aviso repetido', (await paga(c.id, '111')).repetido, true); conf('conta uma vez só', (await valida()).v, v1)
   const av = await novos(); conf('avisa quem pagou', av.some(x => x.user_id === P.dono && x.titulo === 'Pagamento confirmado'), true); conf('avisa o ADM', av.filter(x => x.titulo === 'Assinatura paga').length, (await q(`select count(*)::int c from profiles where role='ADM'`))[0].c)
-  await q('update assinaturas set valida_ate=$1::date-40 where user_id=$2', [hoje, P.dono]); c = await abre('ANUAL'); await paga(c.id, '222', 790); conf('atrasado recomeça de hoje', (await valida()).v, await mais(hoje, '1 year'))
+  await q('update assinaturas set valida_ate=$1::date-40 where user_id=$2', [hoje, P.dono]); c = await abre('ANUAL'); await paga(c.id, '222', 790); conf('atrasado: o vencimento não anda', (await valida()).v, await ciclo(await mais(hoje, '-40 days'), 'ANUAL', hoje))
   c = await abre(); await grava(c.id, '333'); await q('select cobranca_encerrar($1,$2)', [c.id, 'EXPIRADO']); const va = (await valida()).v; await paga(c.id, '333'); conf('pago depois de vencido também vale', (await valida()).v, await mais(va, '1 month'))
   await q('select cobranca_encerrar($1,$2)', [c.id, 'EXPIRADO']); conf('pago não vira expirado', (await q('select status from assinatura_pagamentos where id=$1', [c.id]))[0].status, 'PAGO')
   await q('select cobranca_encerrar($1,$2)', [c.id, 'DEVOLVIDO']); conf('devolvido', [(await q('select status from assinatura_pagamentos where id=$1', [c.id]))[0].status, (await paga(c.id, '333')).repetido], ['DEVOLVIDO', true])
@@ -196,10 +203,10 @@ await falha('senha da catraca', 'select senha from catracas'); await db.exec('re
   const reg = (v = 79, dia = hoje, per = 'MENSAL', forma = 'DINHEIRO') => q('select registrar_pagamento_assinatura($1,$2,$3,$4,$5) j', [P.dono, per, v, dia, forma]).then(x => x[0].j)
   await db.exec('alter table profiles disable trigger user'); await q(`update profiles set role='ADM' where id=$1`, [P.adm])
   await db.exec('set role authenticated'); await como(P.dono); await recusa('dono não registra', 'Só o administrador', 'select registrar_pagamento_assinatura($1,$2,$3,$4,$5)', [P.dono, 'MENSAL', 1, hoje, 'PIX']); await falha('renovar é interna', `select assinatura_renovar('${P.dono}','MENSAL',current_date,true)`); await como(P.adm)
-  await q('update assinaturas set valida_ate=null where user_id=$1', [P.dono]); const r1 = await reg(); conf('manual começa a contar', [r1.valida_ate, (await valida()).v], [await mais(hoje, '1 month'), await mais(hoje, '1 month')])
+  await q('update assinaturas set valida_ate=null where user_id=$1', [P.dono]); const r1 = await reg(); conf('manual começa a contar, no dia 5', [r1.valida_ate, (await valida()).v, r1.valida_ate.slice(8)], [await ciclo(null, 'MENSAL', hoje), await ciclo(null, 'MENSAL', hoje), '05'])
   const r2 = await reg(790, hoje, 'ANUAL', 'PIX'); conf('manual soma', r2.valida_ate, await mais(r1.valida_ate, '1 year')); conf('exclui e volta', [(await q('select excluir_pagamento_assinatura($1) j', [r2.id]))[0].j.validade_voltou, (await valida()).v], [true, r1.valida_ate])
   await q('update assinaturas set valida_ate=$1 where user_id=$2', [await mais(hoje, '90 days'), P.dono]); conf('validade editada não volta', [(await q('select excluir_pagamento_assinatura($1) j', [r1.id]))[0].j.validade_voltou, (await valida()).v], [false, await mais(hoje, '90 days')])
-  await q('update assinaturas set valida_ate=$1::date-20 where user_id=$2', [hoje, P.dono]); const ontem = await mais(hoje, '-5 days'); conf('atrasado conta do dia em que pagou', (await reg(79, ontem)).valida_ate, await mais(ontem, '1 month'))
+  await q('update assinaturas set valida_ate=$1::date-20 where user_id=$2', [hoje, P.dono]); const ontem = await mais(hoje, '-5 days'); conf('atrasado: soma ao vencimento', (await reg(79, ontem)).valida_ate, await mais(await mais(hoje, '-20 days'), '1 month'))
   for (const [n, t, a] of [['futuro', 'futuro', [79, await mais(hoje, '1 day')]], ['valor zero', 'valor pago', [0]], ['forma', 'forma de pagamento', [79, hoje, 'MENSAL', 'MERCADO_PAGO']]]) { let e = ''; await reg(...a).catch(x => { e = x.message }); conf('manual recusa ' + n, e.includes(t) || e, true) }
   const doMp = (await q(`select id from assinatura_pagamentos where forma='MERCADO_PAGO' and status='PAGO' limit 1`))[0].id; await recusa('não exclui o do Mercado Pago', 'não pode ser excluído', 'select excluir_pagamento_assinatura($1)', [doMp])
   // avulsa: só da função, em nome de um ADM, e sem tocar na validade
@@ -215,7 +222,8 @@ await falha('senha da catraca', 'select senha from catracas'); await db.exec('re
   await como(); await db.exec('reset role')
   // lembretes
   await q('update assinaturas set plano_id=$1 where user_id=$2', [pl, P.dono]); await novos()
-  for (const [d, t] of [[7, 'vence em 7 dias'], [3, 'vence em 3 dias'], [0, 'vence hoje'], [-3, 'venceu em'], [5, null]]) { await q('update assinaturas set valida_ate=$1::date+$2::int where user_id=$3', [hoje, d, P.dono]); await q('select rotina_notificacoes()'); await q('select rotina_notificacoes()'); const r = (await novos()).filter(x => x.url === '/assinatura'); conf('lembrete ' + d, [r.length, t ? r[0]?.corpo.includes(t) : true], [t ? 1 : 0, true]) }
+  const prazo = (d) => q("select to_char($1::date+$2::int,'DD/MM') d", [hoje, d]).then((x) => x[0].d)
+  for (const [d, t] of [[7, null], [3, null], [2, 'vence em 2 dias, ' + await prazo(2)], [1, 'vence amanhã, ' + await prazo(1)], [0, 'vence hoje'], [-1, 'Pague até ' + await prazo(4)], [-2, 'venceu em ' + await prazo(-2)], [-3, 'Pague até ' + await prazo(2)], [-4, 'Pague até ' + await prazo(1)], [-5, 'Sem o pagamento de hoje'], [-6, 'só para consulta'], [-7, null]]) { await q('update assinaturas set valida_ate=$1::date+$2::int where user_id=$3', [hoje, d, P.dono]); await q('select rotina_notificacoes()'); await q('select rotina_notificacoes()'); const r = (await novos()).filter(x => x.url === '/assinatura'); conf('lembrete ' + d, [r.length, t ? r[0]?.corpo.includes(t) : true], [t ? 1 : 0, true]) }
   // quem vê e quem mexe
   await db.exec('set role authenticated'); await como(P.dono); const minhas = await q('select user_id from assinatura_pagamentos'); conf('vê as próprias', [minhas.length > 0, minhas.every(x => x.user_id === P.dono)], [true, true])
   await como(P.aluno); conf('não vê as dos outros', (await q('select 1 from assinatura_pagamentos')).length, 0); await como(P.dono)
@@ -277,6 +285,60 @@ await falha('senha da catraca', 'select senha from catracas'); await db.exec('re
 
 // um erro na notificação nunca derruba o que a pessoa fez
 await db.exec('alter table notificacoes_fila rename to fila_quebrada'); await aviso({ titulo: 'Vai mesmo assim' }); conf('erro não bloqueia', (await q(`select count(*)::int c from avisos where titulo='Vai mesmo assim'`))[0].c, 1); await db.exec('alter table fila_quebrada rename to notificacoes_fila')
+// ---- assinatura em atraso: a academia fica só para consulta
+{
+  const dono = async () => { await db.exec('reset role'); await como() }, tela = async (n) => { await dono(); await como(P[n]); await db.exec('set role authenticated') }
+  const hoje = (await q(`select (now() at time zone 'America/Sao_Paulo')::date::text d`))[0].d, pl = (await q(`select id from planos_sistema where nome='Inicial'`))[0].id
+  const poe = async (dias, status = 'ATIVA', plano = pl) => { await dono(); await q('update assinaturas set valida_ate=$1::date+$2::int, status=$3, plano_id=$4, max_academias=1, max_filiais=9 where user_id=$5', [hoje, dias, status, plano, P.dono]) }
+  const erro = async (s, p) => { await db.exec('begin'); try { await q(s, p); return 'passou' } catch (x) { return x.message.startsWith('Alterações bloqueadas') ? 'bloqueou' : x.message } finally { await db.exec('rollback') } }
+  await dono(); await db.exec('alter table profiles disable trigger user'); await q(`update profiles set role='ADM' where id=$1`, [P.adm])
+  const gat = await q("select tgrelid::regclass::text t, tgname g from pg_trigger where tgname like 'trg_assinatura_%'"); conf('três gatilhos por tabela, um na academia', gat.length, 36 * 3 - 2)
+  for (const { t, g } of gat) await db.exec(`alter table ${t} enable trigger ${g}`)
+  const hr = (await q(`insert into horarios(filial_id,dia_semana,hora_inicio,hora_fim) values($1,extract(dow from $2::date)::int,'00:00','23:59') returning id`, [f1, hoje]))[0].id
+  await q(`update academias set bloquear_checkin_inadimplente=false`); const pr = (await q(`insert into produtos(academia_id,nome,preco,estoque) values($1,'Kimono',300,5) returning id`, [ac]))[0].id
+
+  const aviso_ = ["insert into avisos(academia_id,titulo,mensagem) values($1,'Oi','Teste do bloqueio')", [ac]], grade = ["insert into horarios(filial_id,dia_semana,hora_inicio,hora_fim) values($1,2,'06:00','07:00')", [f1]]
+  for (const [d, st, plano, r] of [[30, 'ATIVA', pl, 'passou'], [0, 'ATIVA', pl, 'passou'], [-5, 'ATIVA', pl, 'passou'], [-6, 'ATIVA', pl, 'bloqueou'], [-40, 'TESTE', pl, 'bloqueou'], [-40, 'ATIVA', null, 'passou'], [30, 'SUSPENSA', pl, 'bloqueou'], [30, 'CANCELADA', null, 'bloqueou']]) {
+    await poe(d, st, plano); await tela('dono'); conf(`dono grava: ${d} ${st} ${plano ? 'com plano' : 'sem plano'}`, await erro(...grade), r)
+    conf(`cota: ${d} ${st}`, (await q('select cota_academias() c'))[0].c.bloqueada, r === 'bloqueou'); conf(`seletor: ${d} ${st}`, (await q('select so_consulta s from minhas_academias_detalhe() where academia_id=$1', [ac]))[0].s, r === 'bloqueou')
+  }
+
+  // vencida e sem pagar
+  await poe(-6)
+  for (const [n, s] of [['dono', true], ['mestre', true], ['prof', true], ['aluno', false], ['adm', false]]) { await tela(n); conf('só consulta: ' + n, (await q('select so_consulta s from minhas_academias_detalhe() where academia_id=$1', [ac]))[0].s, s) }
+  for (const [n, s] of [['dono', aviso_], ['mestre', aviso_], ['prof', ["insert into feedbacks(academia_id,aluno_id,autor_id,mensagem) values($1,$2,$3,'muito bem')", [ac, P.aluno, P.prof]]]]) { await tela(n); conf(n + ' não grava', await erro(...s), 'bloqueou'); conf(n + ' continua vendo', (await q('select count(*)::int c from vw_alunos where academia_id=$1', [ac]))[0].c > 2, true) }
+  await tela('mestre'); conf('mexe no próprio cadastro', await erro("update profiles set telefone='11999990000' where id=$1", [P.mestre]), 'passou')
+  await tela('adm'); conf('ADM grava', await erro(...aviso_), 'passou')
+  // toda tabela da gestão recusa quando a linha é da academia
+  await dono(); const alvo = [...new Set(gat.map((x) => x.t))].sort()
+  const um = async (s, ...p) => (await q(s + ' returning id', p))[0].id, hj = hoje
+  const plano = await um("insert into planos(academia_id,nome,valor) values($1,'Mensal',100)", ac), ct = await um('insert into contratos(aluno_id,plano_id,filial_id) values($1,$2,$3)', P.aluno, plano, f1)
+  await q("insert into mensalidades(aluno_id,filial_id,competencia,valor,vencimento) values($1,$2,'2020-01-01',100,'2020-01-10') on conflict do nothing", [P.aluno, f1]); await um("insert into lancamentos(academia_id,tipo,descricao,valor,competencia) values($1,'SAIDA','Luz',10,'2020-01-01')", ac)
+  await um("insert into trancamentos(contrato_id,aluno_id,academia_id,inicio) values($1,$2,$3,$4)", ct, P.aluno, ac, hj); const catr = await um("insert into catracas(academia_id,nome,ip) values($1,'Porta','10.0.0.9')", ac)
+  const aula = await um("insert into aulas(filial_id,data,hora_inicio,hora_fim) values($1,'2020-01-02','10:00','11:00')", f1); await um('insert into presencas(aula_id,aluno_id) values($1,$2)', aula, P.aluno); await um("insert into tecnicas(academia_id,etapa,nome) values($1,(enum_range(null::etapa_treino))[1],'Armlock')", ac)
+  await um("insert into graduacoes(aluno_id,academia_id,faixa) values($1,$2,'AZUL')", P.aluno, ac); const lst = await um("insert into graduacao_listas(academia_id,titulo,data) values($1,'Prova',$2)", ac, hj); await q('insert into graduacao_presencas(lista_id,user_id,vai) values($1,$2,true) on conflict do nothing', [lst, P.aluno])
+  let cheias = 0; for (const t of alvo) { const col = (await q("select column_name c from information_schema.columns where table_schema='public' and table_name=$1 and is_generated='NEVER' and column_name<>'id' order by ordinal_position limit 1", [t]))[0].c, tem = (await q(`select count(*)::int c from ${t}`))[0].c
+    await como(P.dono); const r = await erro(`update ${t} set ${col}=${col}`); conf('protege ' + t, r === 'bloqueou' || (!tem && r === 'passou') || r, true); if (r === 'bloqueou') cheias++; await como() }
+  conf('a maioria foi testada com dados', cheias >= 15 || cheias, true)
+
+  // o que não para
+  await tela('aluno'); conf('aluno faz check-in', await erro('select fazer_checkin($1)', [hr]), 'passou'); conf('aluno pede na loja', await erro('select pedir_produto($1)', [pr]), 'passou')
+  await tela('pai'); conf('check-in do dependente', await erro('select fazer_checkin($1,null,$2)', [hr, P.filho]), 'passou'); await tela('prof'); conf('professor treina', await erro('select fazer_checkin($1)', [hr]), 'passou')
+  conf('professor encerra a conta', await erro("select excluir_minha_conta('EXCLUIR')"), 'passou'); await tela('dono'); conf('dono exclui a academia', await erro('delete from academias where id=$1', [ac]), 'passou')
+  await dono(); conf('catraca e rotinas gravam', await erro(...grade), 'passou')
+  // quem também é equipe de outra academia segue nela
+  await q("insert into academia_membros(academia_id,user_id,role) values($1,$2,'PROFESSOR') on conflict (academia_id,user_id) do update set role='PROFESSOR'", [ac2, P.prof]); await tela('prof')
+  conf('a outra academia não sente', [await erro("insert into feedbacks(academia_id,aluno_id,autor_id,mensagem) values($1,$2,$3,'muito bem')", [ac2, P.outro, P.prof]), await erro("insert into feedbacks(academia_id,aluno_id,autor_id,mensagem) values($1,$2,$3,'muito bem')", [ac, P.aluno, P.prof])], ['passou', 'bloqueou'])
+  await dono(); await q('delete from academia_membros where academia_id=$1 and user_id=$2', [ac2, P.prof])
+
+  // pagou, voltou
+  const c = (await q('select cobranca_abrir($1,$2) j', [P.dono, 'MENSAL']))[0].j; await q('delete from realtime.messages'); const v = (await q("select cobranca_confirmar($1,'pg-volta',$2,now()) j", [c.id, c.valor]))[0].j.valida_ate
+  conf('o vencimento fica no mesmo dia', v.slice(8), (await q('select ($1::date-6)::text d', [hoje]))[0].d.slice(8)); conf('a equipe é avisada na hora', (await q("select count(*)::int c from realtime.messages where topic=$1 and payload->>'t'='assinaturas'", ['equipe:' + ac]))[0].c, 1)
+  await tela('prof'); conf('pagou, voltou', [await erro("insert into feedbacks(academia_id,aluno_id,autor_id,mensagem) values($1,$2,$3,'muito bem')", [ac, P.aluno, P.prof]), (await q('select so_consulta s from minhas_academias_detalhe() where academia_id=$1', [ac]))[0].s], ['passou', false])
+  await tela('dono'); conf('a tela sabe até quando vale', (await q('select bloqueada b, renova_mensal::text r from vw_assinaturas where user_id=$1', [P.dono]))[0], { b: false, r: (await q("select (($1::date)+interval '1 month')::date::text d", [v]))[0].d })
+  await falha('lista de bloqueadas é interna', 'select minhas_academias_bloqueadas()'); await dono()
+}
+
 // rodar o arquivo de novo, como acontece a cada atualização, não pode apagar nada
 const contar = async () => { const o = {}; for (const { t } of await q(`select tablename t from pg_tables where schemaname='public' order by 1`)) o[t] = (await q(`select count(*)::int c from public."${t}"`))[0].c; return o }
 const segredo = async () => (await q('select segredo from push_config'))[0].segredo

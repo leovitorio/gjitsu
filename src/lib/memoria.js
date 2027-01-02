@@ -34,7 +34,7 @@ const DEPENDE = {
   vw_catraca_passagens: ['catraca_passagens'],
   // funções de leitura (toda função que NÃO está aqui é tratada como gravação)
   meu_perfil: ['profiles', 'academia_membros'],
-  minhas_academias_detalhe: ['academias', 'academia_membros', 'filiais'],
+  minhas_academias_detalhe: ['academias', 'academia_membros', 'filiais', 'assinaturas'],
   cota_academias: ['assinaturas', 'academias', 'filiais'],
   cota_filiais: ['assinaturas', 'academias', 'filiais'],
   meus_avisos_pendentes: ['avisos', 'aviso_leituras', 'academia_membros'],

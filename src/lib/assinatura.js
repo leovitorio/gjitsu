@@ -23,8 +23,21 @@ export function diasParaVencer(validaAte) {
   return Math.round((Date.parse(validaAte) - Date.parse(hojeISO())) / 86_400_000)
 }
 
-/** Faltando tantos dias ou menos, avisamos o dono e destacamos no controle. */
+/** Faltando tantos dias ou menos, destacamos no controle do ADM. */
 export const AVISAR_COM = 7
+/** …e avisamos o dono: nos 2 dias antes, no dia e dali em diante. */
+export const AVISAR_DONO = 2
+
+const somaDias = (iso, n) => new Date(Date.parse(iso) + n * 86_400_000).toISOString().slice(0, 10)
+/** O último dia para pagar sem perder o acesso (o banco diz quando bloqueia). */
+export const ultimoDia = (bloqueiaEm) => (bloqueiaEm ? somaDias(bloqueiaEm, -1) : null)
+
+/** O vencimento sugerido para quem entra: o próximo dia 5 a pelo menos uma semana daqui. */
+export function proximoVencimento(hoje = hojeISO()) {
+  const d = new Date(Date.parse(hoje) + 7 * 86_400_000)
+  const mes = d.getUTCDate() <= 5 ? d.getUTCMonth() : d.getUTCMonth() + 1
+  return new Date(Date.UTC(d.getUTCFullYear(), mes, 5)).toISOString().slice(0, 10)
+}
 
 /** '2026-12-29T…' → '2026-12', no fuso de Brasília. */
 export const mesDe = (iso) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }).slice(0, 7)

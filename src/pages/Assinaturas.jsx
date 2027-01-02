@@ -6,6 +6,7 @@ import { useCarga } from '../lib/aoVivo'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import { moeda, numero } from '../lib/format'
+import { proximoVencimento } from '../lib/assinatura'
 import {
   Alert,
   Badge,
@@ -35,8 +36,9 @@ import PixAvulso from '../components/PixAvulso'
  * exceção). O banco é que garante: os gatilhos tg_academia_limite e
  * tg_filial_limite recusam acima do limite, com o motivo.
  *
- * Tirar alguém da lista ou deixar vencer não apaga nada: o que já existe
- * continua funcionando, só não se cria mais.
+ * Vencida e sem pagamento, a academia fica SÓ PARA CONSULTA a partir do 6º dia
+ * (vence dia 5, bloqueia dia 11); suspensa ou cancelada, na hora. Nada é
+ * apagado, e os alunos continuam fazendo check-in (schema.sql, seção 18).
  */
 
 const SITUACOES = [
@@ -168,7 +170,7 @@ export default function Assinaturas() {
       max_academias: '',
       max_filiais: '',
       status: 'ATIVA',
-      valida_ate: '',
+      valida_ate: proximoVencimento(),
       observacao: '',
       academias_usadas: 0,
       filiais_usadas: 0,
@@ -469,7 +471,7 @@ export default function Assinaturas() {
                 onChange={(e) => mudar({ status: e.target.value })}
                 options={SITUACOES.map((s) => ({ value: s.valor, label: s.label }))}
               />
-              <Input label="Válida até" type="date" hint="Vazio = sem vencimento"
+              <Input label="Válida até" type="date" hint="Sem pagamento, bloqueia 6 dias depois. Vazio = sem vencimento"
                 value={editando.valida_ate} onChange={(e) => mudar({ valida_ate: e.target.value })} />
             </div>
 
@@ -486,7 +488,12 @@ export default function Assinaturas() {
                     {papelDoEscolhido && papelDoEscolhido !== 'MESTRE_ADM' && ' Ao salvar, o perfil de sistema da pessoa vira Mestre ADM (dono de rede).'}
                   </>
                 ) : (
-                  'Fora do ar: a pessoa não cria academias nem unidades. O que já existe continua funcionando.'
+                  <>
+                    {['ATIVA', 'TESTE'].includes(editando.status)
+                      ? 'Vencida: sem pagamento, a academia fica só para consulta a partir do 6º dia de atraso.'
+                      : 'Ao salvar, a academia fica só para consulta na hora.'}{' '}
+                    O dono e a equipe veem tudo, mas não alteram nada; os alunos continuam fazendo check-in.
+                  </>
                 )}
               </Alert>
             )}
